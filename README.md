@@ -565,6 +565,15 @@ if err != nil {
 fmt.Println(p, q.Cost(), q.Optimal()) // [0 1 2 3] 36 true
 ```
 
+For larger problems, `Search` looks for a good solution with a tabu search. It
+takes a number of iterations and a random seed, and proves nothing. It can be
+called repeatedly with different seeds, and keeps the best solution.
+
+```go
+p = q.Search(100_000, 1)
+fmt.Println(p, q.Cost())
+```
+
 There is no `qap` binary yet.
 
 ## Python
@@ -601,6 +610,10 @@ Giorgio Carpaneto, Silvano Martello, and Paolo Toth.
 In B. Simeone, P. Toth, G. Gallo, F. Maffioli, and S. Pallottino,
 editors, "Fortran Codes for Network Optimization."
 Annals of Operations Research 13 (1988): 193-223. Baltzer, Basel.
+
+A.M. Frieze, J. Yadegar, S. El-Horbaty, and D. Parkinson.
+"Algorithms for assignment problems on an array processor."
+Parallel Computing 11 (1989): 151-162.
 
 R. Garfinkel.
 "An improved algorithm for the bottleneck assignment problem."
@@ -648,10 +661,24 @@ C.E. Nugent, T.E. Vollmann, and J. Ruml.
 locations."
 Operations Research 16 (1968): 150-173.
 
+Gerald Paul.
+"An efficient implementation of the robust tabu search heuristic for sparse
+quadratic assignment problems."
+arXiv:1009.4880 (2010).
+
+Gerald Paul.
+"Comparative performance of tabu search and simulated annealing heuristics for
+the quadratic assignment problem."
+arXiv:1010.0157 (2010).
+
 C.R. Pedersen, L.R. Nielsen, and K.A. Andersen.
 "A note on ranking assignments using reoptimization."
 Technical Report 2005/2, Department of Mathematical Sciences,
 University of Aarhus (2005).
+
+E.D. Taillard.
+"Robust taboo search for the quadratic assignment problem."
+Parallel Computing 17 (1991): 443-455.
 ```
 
 [ap]:   https://en.wikipedia.org/wiki/Assignment_problem

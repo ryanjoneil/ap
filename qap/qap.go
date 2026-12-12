@@ -26,6 +26,8 @@ type QAP[T ap.Integer] struct {
 	best  ap.Permutation
 	cost  T // Cost of best.
 	bound T // Lower bound on the optimal cost.
+
+	searched bool // Whether a tabu search has finished.
 }
 
 // New returns a solver for the problem of minimizing
@@ -89,9 +91,17 @@ func New[T ap.Integer](a, b, c [][]T) (*QAP[T], error) {
 // found and ctx's error, and Cost and Bound bracket the optimal cost. A later
 // call searches from the start again, but benefits from the solution found.
 //
+// Assign starts with a short tabu search, unless Search has been called, so that
+// it has a good solution even if it is stopped early.
+//
 // Assign returns a nil permutation and [ap.ErrOverflow] in the unlikely case
 // that a problem accepted by New still overflows T. Cost and Bound stay valid.
 func (q *QAP[T]) Assign(ctx context.Context) (ap.Permutation, error) {
+	if !q.searched {
+		// Few iterations, so that they take little time next to the exact
+		// search.
+		q.search(ctx, 100*q.n, 0)
+	}
 	if !q.Optimal() {
 		s := newSearch(q)
 		err := s.run(ctx)
@@ -107,7 +117,7 @@ func (q *QAP[T]) Assign(ctx context.Context) (ap.Permutation, error) {
 }
 
 // Cost returns the cost of the best permutation found so far. Before any call
-// to Assign, that is the identity permutation.
+// to Search or Assign, that is the identity permutation.
 func (q *QAP[T]) Cost() T { return q.cost }
 
 // Bound returns a lower bound on the optimal cost. It is weak before any call

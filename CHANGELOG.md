@@ -11,6 +11,8 @@ New:
 * #50: `qap`, a solver for the quadratic assignment problem. `Assign` proves
   optimality for small problems, up to about n = 15. Its context can stop it,
   leaving the best solution found and a lower bound.
+* #52: `qap.Search`, a tabu search that finds good solutions to larger problems.
+  `Assign` starts with a short one.
 
 Changed:
 

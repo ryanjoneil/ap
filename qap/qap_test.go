@@ -74,7 +74,16 @@ func checkPermutation(t *testing.T, name string, p ap.Permutation, n int) {
 	}
 }
 
-func TestAssign(t *testing.T) {
+// coldAndWarm runs f twice: with Assign's tabu search, and without it, so that it
+// can't hide mistakes in the exact search by finding the optimum first.
+func coldAndWarm(t *testing.T, f func(t *testing.T, searched bool)) {
+	t.Run("warm", func(t *testing.T) { f(t, false) })
+	t.Run("cold", func(t *testing.T) { f(t, true) })
+}
+
+func TestAssign(t *testing.T) { coldAndWarm(t, testAssign) }
+
+func testAssign(t *testing.T, searched bool) {
 	for _, in := range instances(1, 2, 3, 4, 6) {
 		n := len(in.a)
 		want, _ := bruteforce.MinQAP(in.a, in.b, in.c, anywhere(n))
@@ -82,6 +91,7 @@ func TestAssign(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", in.name, err)
 		}
+		q.searched = searched
 		p, err := q.Assign(context.Background())
 		if err != nil {
 			t.Fatalf("%s: %v", in.name, err)
@@ -176,7 +186,9 @@ func (c *stopAfter) Err() error {
 	return nil
 }
 
-func TestAssignStopped(t *testing.T) {
+func TestAssignStopped(t *testing.T) { coldAndWarm(t, testAssignStopped) }
+
+func testAssignStopped(t *testing.T, searched bool) {
 	for _, in := range instances(1, 5, 7) {
 		n := len(in.a)
 		want, _ := bruteforce.MinQAP(in.a, in.b, in.c, anywhere(n))
@@ -184,6 +196,7 @@ func TestAssignStopped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		q.searched = searched
 		check := func(when string) {
 			t.Helper()
 			if q.Bound() > want || q.Cost() < want || q.Optimal() != (q.Bound() == q.Cost()) {
@@ -196,7 +209,7 @@ func TestAssignStopped(t *testing.T) {
 			bound, cost := q.Bound(), q.Cost()
 			p, err := q.Assign(&stopAfter{context.Background(), k})
 			checkPermutation(t, in.name, p, n)
-			check(fmt.Sprintf("after %d nodes", k))
+			check(fmt.Sprintf("after %d checks", k))
 			if err != nil && err != errStop || err == nil && !q.Optimal() {
 				t.Fatalf("%s: error %v, optimal %v", in.name, err, q.Optimal())
 			}
@@ -286,6 +299,7 @@ func narrow[T ap.Integer](t *testing.T, hi, hiC int64) {
 		if err != nil {
 			continue
 		}
+		q.searched = rng.IntN(2) == 0
 		_, err = q.Assign(context.Background())
 		if errors.Is(err, ap.ErrOverflow) {
 			continue
