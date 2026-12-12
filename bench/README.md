@@ -31,6 +31,18 @@ outside the timed loop. `lsap` benchmarks time `New` or `NewSparse` plus
 benchmarks also report `held-B/subproblem`, the live heap each waiting
 subproblem holds.
 
+## Workers
+
+`BenchmarkWorkers...` in `klsap` and `qap` time the same work with 1 to 16 workers.
+They use that many cores, so they need `AP_BENCH_LARGE`, and those in `qap` also need
+`AP_QAPLIB` (see below). They mean little unless the machine is otherwise idle:
+
+    AP_BENCH_LARGE=1 AP_QAPLIB=/path/to/qaplib go test -p 1 -run '^$' -bench Workers -benchtime 1x -count 5 -timeout 0 ./klsap ./qap
+
+- `klsap`'s `BenchmarkWorkers`: the k = 100 best assignments for n = 1,000.
+- `qap`'s `BenchmarkWorkersAssign`: `nug16b`, `tai17a` and `scr20`.
+- `qap`'s `BenchmarkWorkersSearch`: `tai40a` and `tai100a`, with eight seeds.
+
 ## QAPLIB
 
 `qap` also has benchmarks on instances of QAPLIB, a library of quadratic
@@ -48,12 +60,6 @@ and extract both into one directory. Then set `AP_QAPLIB` to its absolute path:
 - `BenchmarkQAPLIBSearch` times 100,000 iterations of `Search` on instances of
   size 20 to 100. It then runs ten searches with different seeds, untimed. `found`
   is how many reached the best known cost, and `cost-gap-%` their average gap.
-
-`BenchmarkWorkersAssign` times `Assign`, and `BenchmarkWorkersSearch` a `Search`
-with eight seeds, with 1 to 16 workers. They use that many cores, so they also need
-`AP_BENCH_LARGE`:
-
-    AP_BENCH_LARGE=1 AP_QAPLIB=/path/to/qaplib go test -run '^$' -bench Workers -count 5 -timeout 0 ./qap
 
 With `AP_QAPLIB` set, `go test ./qap` also checks that the solver accepts every
 instance in the directory.
