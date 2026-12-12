@@ -54,3 +54,80 @@ Each waiting subproblem holds about 115 KiB at n = 1,000, so a ranking with
 k = 100 keeps about 11 MiB of subproblems alive, plus the shared 8 MB cost
 matrix. Most of the time and allocation goes to the up to n − 1 children solved
 at each split, most of which the bounded queue then drops.
+
+## `qap` on QAPLIB
+
+Date: 2026-12-11 and 2026-12-12. Code: `v0.7` at a4c0989, plus the #56 benchmarks.
+Same machine and Go version as above, on Linux 7.0.0-48-generic. The benchmarks ran
+on one core at low priority (`GOMAXPROCS=1`, `taskset`, `nice -n 19`). Other jobs kept
+the load average near 14 during the first 14 rows of the `Assign` table. For the rest
+it was between 0.5 and 2.5, until other jobs started near the end of `tai100a`, the
+last one run.
+
+See [README.md](README.md#qaplib) for the command and what each benchmark times. It was
+run one instance at a time, with `-count 3` for `Assign`.
+
+### `Assign` (median of 3 runs, at most 120 s each)
+
+The bound gap is how far the lower bound was below the best known cost at the end.
+
+| instance | n | time (s) | proven optimal | bound gap |
+|---|---|---|---|---|
+| chr12a | 12 | 0.002 | yes | 0 |
+| had12 | 12 | 0.009 | yes | 0 |
+| nug12 | 12 | 0.048 | yes | 0 |
+| rou12 | 12 | 0.043 | yes | 0 |
+| tai12a | 12 | 0.006 | yes | 0 |
+| nug14 | 14 | 0.329 | yes | 0 |
+| nug15 | 15 | 1.7 | yes | 0 |
+| rou15 | 15 | 2.2 | yes | 0 |
+| scr15 | 15 | 0.019 | yes | 0 |
+| tai15a | 15 | 5.1 | yes | 0 |
+| esc16a | 16 | 120 | **no** | 44% |
+| esc16b | 16 | 120 | **no** | 25% |
+| had16 | 16 | 5.3 | yes | 0 |
+| nug16b | 16 | 8.3 | yes | 0 |
+| tai17a | 17 | 81.3 | yes | 0 |
+| chr18a | 18 | 0.045 | yes | 0 |
+| nug18 | 18 | 120 | **no** | 19% |
+| had20 | 20 | 120 | **no** | 11% |
+| nug20 | 20 | 120 | **no** | 20% |
+| scr20 | 20 | 22.2 | yes | 0 |
+| chr25a | 25 | 1.6 | yes | 0 |
+
+Every run ended with the best known cost, proven or not. The instances that weren't
+proven are held back by the Gilmore–Lawler bound, most of all the highly symmetric
+`esc` ones. A stronger bound is the first thing to try next.
+
+### `Search` (100,000 iterations)
+
+Time is one run. Quality is over ten searches with different seeds: how many found
+the best known cost, and the average gap to it. Search can't prove anything, so a
+gap is only known here because QAPLIB lists the best known cost.
+
+| instance | n | time (s) | found best known | average gap |
+|---|---|---|---|---|
+| nug20 | 20 | 0.30 | 10/10 | 0 |
+| scr20 | 20 | 0.29 | 10/10 | 0 |
+| tai20b | 20 | 0.29 | 10/10 | 0 |
+| chr25a | 25 | 0.46 | 1/10 | 4.04% |
+| bur26a | 26 | 0.50 | 10/10 | 0 |
+| kra30a | 30 | 0.68 | 10/10 | 0 |
+| nug30 | 30 | 0.68 | 10/10 | 0 |
+| tho30 | 30 | 0.67 | 10/10 | 0 |
+| ste36a | 36 | 0.96 | 9/10 | 0.03% |
+| tai40a | 40 | 1.17 | 0/10 | 0.64% |
+| tai40b | 40 | 1.17 | 7/10 | 0.46% |
+| sko49 | 49 | 1.76 | 2/10 | 0.06% |
+| lipa50a | 50 | 1.83 | 10/10 | 0 |
+| wil50 | 50 | 1.82 | 4/10 | 0.02% |
+| tai60a | 60 | 2.64 | 0/10 | 1.18% |
+| tai64c | 64 | 3.12 | 10/10 | 0 |
+| tai80b | 80 | 4.78 | 0/10 | 0.76% |
+| sko100a | 100 | 7.58 | 0/10 | 0.11% |
+| tai100a | 100 | 7.61 | 0/10 | 1.28% |
+
+`tai100b` is in the benchmark but wasn't run, because the machine was needed for
+other work. The weak spots are `chr25a`, which `Assign` solves in 1.6 s, and the
+uniformly random `tai40a`, `tai60a` and `tai100a`. A better heuristic has to beat these
+numbers.

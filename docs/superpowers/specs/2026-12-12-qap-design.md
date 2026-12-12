@@ -36,7 +36,7 @@ optimality works only for small n, and large problems need a heuristic.
 
 ## What to expect from the exact solver
 
-The roadmap says n ≤ about 30. That isn't realistic with the Gilmore–Lawler
+The roadmap said n ≤ about 30. That isn't realistic with the Gilmore–Lawler
 bound. The book reports nug30 took 7 CPU-years with a stronger bound in 2002,
 and 2.5 with a stronger one still in 2007 (§8.1.4).
 
@@ -55,7 +55,7 @@ started from the known optimum, which is the best case for pruning.
 
 So the honest claim is **n up to about 15 in seconds, and more when the
 structure helps**. The esc instances are small but highly symmetric, which
-defeats this bound. The roadmap row should change to match.
+defeats this bound. The roadmap row now says so.
 
 ## Approaches (for the exact solver)
 
@@ -193,7 +193,8 @@ input format gets a new kind for two or three dense matrices.
   no license. A test reads the files from a directory named by `AP_QAPLIB`
   and skips if it isn't set; `bench/README.md` says where to get them.
 - Some QAPLIB solution files list the inverse permutation (`kra30a` and
-  `tho30` do), so the reader accepts either direction.
+  `tho30` do), so the reader accepts either direction. `kra32`'s lists a
+  permutation that costs less than the file says, so the reader uses its cost.
 - `bench/RESULTS.md` records the time to prove optimality, and the gap to the
   best known cost at a fixed number of iterations.
 

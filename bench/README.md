@@ -31,6 +31,27 @@ outside the timed loop. `lsap` benchmarks time `New` or `NewSparse` plus
 benchmarks also report `held-B/subproblem`, the live heap each waiting
 subproblem holds.
 
+## QAPLIB
+
+`qap` also has benchmarks on instances of QAPLIB, a library of quadratic
+assignment problems. The files aren't in this repo, because the pages that offer
+them state no license. Download `qapdata.tar.gz` and `qapsoln.tar.gz` from
+[COR@L](https://coral.ise.lehigh.edu/data-sets/qaplib/qaplib-problem-instances-and-solutions)
+and extract both into one directory. Then set `AP_QAPLIB` to its absolute path:
+
+    AP_QAPLIB=/path/to/qaplib go test -run '^$' -bench QAPLIB -benchtime 1x -timeout 0 ./qap
+
+- `BenchmarkQAPLIBAssign` times `New` plus `Assign` on instances of size 12 to 25,
+  for at most two minutes each. `proven` is 1 if it proved optimality,
+  `cost-gap-%` is how far the cost is above the best known one, and `bound-gap-%`
+  how far the bound is below it.
+- `BenchmarkQAPLIBSearch` times 100,000 iterations of `Search` on instances of
+  size 20 to 100. It then runs ten searches with different seeds, untimed. `found`
+  is how many reached the best known cost, and `cost-gap-%` their average gap.
+
+With `AP_QAPLIB` set, `go test ./qap` also checks that the solver accepts every
+instance in the directory.
+
 ## Comparing
 
 To compare two versions, save each one's output and run
