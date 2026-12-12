@@ -1,5 +1,7 @@
-"""Translate Python inputs to the JSON values the binaries read."""
+"""Validate Python inputs and encode them for the binaries."""
 
+import struct
+from dataclasses import dataclass
 from typing import Any, TypeAlias
 
 import numpy as np
@@ -8,6 +10,8 @@ from numpy.typing import ArrayLike, NDArray
 from ._errors import InvalidProblemError
 
 _MAX_EXACT_FLOAT = 2**53
+
+_DENSE_COSTS, _SPARSE_COSTS, _DENSE_GRAPH, _SPARSE_GRAPH = 1, 2, 3, 4
 
 
 class Edges:
@@ -71,31 +75,72 @@ def to_dense(problem: Any) -> NDArray[Any]:
     return a
 
 
-def costs_to_json(dense: NDArray[Any] | None, edges: Edges | None, scaled: bool) -> Any:
-    """Encode an LSAP, k-best LSAP or LBAP instance."""
-    shape = edges.shape if edges is not None else dense.shape  # type: ignore[union-attr]
+@dataclass(frozen=True, eq=False)
+class CostProblem:
+    """A validated cost matrix with int64 costs, dense or sparse.
+
+    `cost` is the matrix if `edges` is None, and otherwise one cost per edge.
+    """
+
+    n: int
+    cost: NDArray[np.int64]
+    edges: Edges | None
+
+    def encode(self) -> bytes:
+        """Encode the problem in the binaries' input format."""
+        if self.edges is None:
+            return _encode(_DENSE_COSTS, (self.n, self.n), 0, self.cost)
+        e = self.edges
+        return _encode(_SPARSE_COSTS, (self.n, self.n), len(e.u), e.u, e.v, self.cost)
+
+    def reduced_costs(
+        self, u: NDArray[np.int64], v: NDArray[np.int64]
+    ) -> NDArray[np.int64]:
+        """Return cost - u - v for every entry or edge."""
+        if self.edges is None:
+            return self.cost - u[:, None] - v
+        return self.cost - u[self.edges.u] - v[self.edges.v]
+
+
+def to_costs(problem: Any, scale: float | None) -> CostProblem:
+    """Validate an LSAP, k-best LSAP or LBAP instance and scale its costs."""
+    edges = to_edges(problem)
+    if edges is None:
+        costs = to_dense(problem)
+        shape = costs.shape
+    elif edges.cost is None:
+        raise InvalidProblemError("edges need costs for this problem")
+    else:
+        costs, shape = edges.cost, edges.shape
     if shape[0] != shape[1]:
         raise InvalidProblemError(f"costs must be square, not {shape[0]}x{shape[1]}")
-    if edges is None:
-        return _costs(dense, scaled).tolist()
-    if edges.cost is None:
-        raise InvalidProblemError("edges need costs for this problem")
-    cost = _costs(edges.cost, scaled).tolist()
-    triples = zip(edges.u.tolist(), edges.v.tolist(), cost, strict=True)
-    return {"n": shape[0], "edges": list(triples)}
+    return CostProblem(shape[0], _costs(costs, scale), edges)
 
 
-def graph_to_json(graph: Any) -> Any:
-    """Encode an MCM instance."""
+def encode_graph(graph: Any) -> bytes:
+    """Encode an MCM instance in the binaries' input format."""
     edges = to_edges(graph)
     if edges is None:
-        return (to_dense(graph) != 0).tolist()
+        dense = to_dense(graph) != 0
+        return _encode(_DENSE_GRAPH, dense.shape, 0, dense)
     u, v = edges.u, edges.v
     if edges is not graph:  # In a SciPy graph, a stored zero is no edge.
         keep = np.asarray(edges.cost) != 0
         u, v = u[keep], v[keep]
-    pairs = list(zip(u.tolist(), v.tolist(), strict=True))
-    return {"nu": edges.shape[0], "nv": edges.shape[1], "edges": pairs}
+    return _encode(_SPARSE_GRAPH, edges.shape, len(u), u, v)
+
+
+def _encode(
+    kind: int, shape: tuple[int, ...], edges: int, *arrays: NDArray[Any]
+) -> bytes:
+    """Encode a problem; internal/cli/binary.go documents the format."""
+    if min(shape) < 0:
+        raise InvalidProblemError(f"shape must not be negative: {shape}")
+    parts: list[Any] = [struct.pack("<4sHHQQQ", b"\0APB", 1, kind, *shape, edges)]
+    for a in arrays:
+        dtype = np.uint8 if a.dtype == bool else np.dtype("<i8")
+        parts.append(np.ascontiguousarray(a, dtype=dtype))
+    return b"".join(parts)
 
 
 def _indices(name: str, x: ArrayLike) -> NDArray[np.int64]:
@@ -105,8 +150,8 @@ def _indices(name: str, x: ArrayLike) -> NDArray[np.int64]:
     return a.astype(np.int64)
 
 
-def _costs(x: Any, scaled: bool) -> NDArray[Any]:
-    """Return costs as int64, or as float64 if they will be scaled."""
+def _costs(x: Any, scale: float | None) -> NDArray[np.int64]:
+    """Return costs as int64, scaled and rounded if scale is given."""
     a = np.asarray(x)
     if a.dtype.kind == "O" and all(isinstance(c, int) for c in a.flat):
         raise InvalidProblemError("costs must fit in 64-bit integers")
@@ -114,7 +159,7 @@ def _costs(x: Any, scaled: bool) -> NDArray[Any]:
         raise InvalidProblemError(f"costs must be numeric, not {a.dtype}")
     if a.dtype.kind == "u" and a.size and a.max() > np.iinfo(np.int64).max:
         raise InvalidProblemError("costs must fit in 64-bit integers")
-    if a.dtype.kind != "f":
+    if a.dtype.kind != "f" and scale is None:
         return a.astype(np.int64)
 
     a = a.astype(np.float64)
@@ -122,8 +167,8 @@ def _costs(x: Any, scaled: bool) -> NDArray[Any]:
         raise InvalidProblemError(
             "costs must be finite; to forbid an edge, pass Edges without it"
         )
-    if scaled:
-        return a
+    if scale is not None:
+        return _scale(a, scale)
     if (a != np.trunc(a)).any():
         raise InvalidProblemError(
             "costs must be integers; pass scale to multiply and round them"
@@ -131,3 +176,16 @@ def _costs(x: Any, scaled: bool) -> NDArray[Any]:
     if (np.abs(a) > _MAX_EXACT_FLOAT).any():
         raise InvalidProblemError("float costs must be at most 2**53 in magnitude")
     return a.astype(np.int64)
+
+
+def _scale(a: NDArray[np.float64], scale: float) -> NDArray[np.int64]:
+    """Multiply and round halves away from zero, as the binaries' -scale does."""
+    with np.errstate(over="ignore"):
+        x = a * scale
+    whole = np.trunc(x)
+    with np.errstate(invalid="ignore"):
+        x = whole + np.where(np.abs(x - whole) >= 0.5, np.sign(x), 0)
+    if not ((x >= -(2.0**63)) & (x < 2.0**63)).all():
+        raise InvalidProblemError("scaled costs must fit in 64-bit integers")
+    rounded: NDArray[np.int64] = x.astype(np.int64)
+    return rounded

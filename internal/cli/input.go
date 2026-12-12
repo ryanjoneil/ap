@@ -56,14 +56,21 @@ type sparsePairs struct {
 // literals with a fraction or exponent, such as 5.0 or 1e3, whose value is an
 // integer of magnitude at most 2^53. Otherwise each cost becomes
 // math.Round(cost*scale). Scale must not be negative, NaN or infinite.
+//
+// Input that begins with a zero byte is read in the binary format instead,
+// which holds integer costs, so scale must be 0.
 func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 {
 		return Costs{}, fmt.Errorf("invalid -scale %v: must be a positive finite number", scale)
 	}
-	dec, first, err := open(r)
+	br, first, err := open(r)
 	if err != nil {
 		return Costs{}, err
 	}
+	if first == magic[0] {
+		return readCostsBinary(br, scale)
+	}
+	dec := json.NewDecoder(br)
 	switch first {
 	case '[':
 		var rows [][]number
@@ -116,12 +123,17 @@ func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 
 // ReadPairs reads one JSON bipartite graph from r: a top-level array of
 // boolean rows is dense, a top-level object
-// {"nu": NU, "nv": NV, "edges": [[u, v], ...]} is sparse.
+// {"nu": NU, "nv": NV, "edges": [[u, v], ...]} is sparse. Input that begins
+// with a zero byte is read in the binary format instead.
 func ReadPairs(r io.Reader) (Pairs, error) {
-	dec, first, err := open(r)
+	br, first, err := open(r)
 	if err != nil {
 		return Pairs{}, err
 	}
+	if first == magic[0] {
+		return readPairsBinary(br)
+	}
+	dec := json.NewDecoder(br)
 	switch first {
 	case '[':
 		var rows [][]bool
@@ -166,9 +178,9 @@ func ReadPairs(r io.Reader) (Pairs, error) {
 	return Pairs{}, errors.New("input must be a JSON array (dense) or object (sparse)")
 }
 
-// open peeks at the first non-whitespace byte of r and returns a decoder
-// positioned at the start of the value.
-func open(r io.Reader) (*json.Decoder, byte, error) {
+// open peeks at the first non-whitespace byte of r and returns a reader
+// positioned at it.
+func open(r io.Reader) (*bufio.Reader, byte, error) {
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
@@ -184,9 +196,7 @@ func open(r io.Reader) (*json.Decoder, byte, error) {
 		if err := br.UnreadByte(); err != nil {
 			return nil, 0, err
 		}
-		dec := json.NewDecoder(br)
-		dec.UseNumber()
-		return dec, b, nil
+		return br, b, nil
 	}
 }
 

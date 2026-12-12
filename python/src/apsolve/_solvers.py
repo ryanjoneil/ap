@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ._errors import InfeasibleError, InvalidProblemError
-from ._problem import Costs, costs_to_json, graph_to_json, to_dense, to_edges
+from ._problem import CostProblem, Costs, encode_graph, to_costs
 from ._run import run
 
 
@@ -79,21 +79,14 @@ def lsap(
         InvalidProblemError: The input is malformed.
         CostOverflowError: Solving would overflow 64-bit integers.
     """
-    flags = ["-dual"] * duals + ["-rc"] * reduced_costs
-    out, edges = _solve("lsap", costs, scale, flags)
-    number = _number(scale)
+    problem, out = _solve("lsap", costs, scale, *["-dual"] * (duals or reduced_costs))
     u = v = rc = None
-    if duals:
-        u = np.array(out["dual"]["u"], dtype=number)
-        v = np.array(out["dual"]["v"], dtype=number)
-    if reduced_costs:
-        if edges is None:
-            rc = np.array(out["rc"], dtype=number)
-        else:  # The binary sorts edges by row, then column.
-            values = np.array([r for _, _, r in out["rc"]], dtype=number)
-            rc = np.empty_like(values)
-            rc[np.lexsort((edges.v, edges.u))] = values
-    return LSAPResult(number(out["cost"]), _ints(out["permutation"]), u, v, rc)
+    if duals or reduced_costs:
+        u, v = _ints(out["dual"]["u"]), _ints(out["dual"]["v"])
+        if reduced_costs:
+            rc = _unscale(problem.reduced_costs(u, v), scale)
+        u, v = (_unscale(u, scale), _unscale(v, scale)) if duals else (None, None)
+    return LSAPResult(_unscale(out["cost"], scale), _ints(out["permutation"]), u, v, rc)
 
 
 def lbap(costs: Costs, *, scale: float | None = None) -> Assignment:
@@ -101,8 +94,8 @@ def lbap(costs: Costs, *, scale: float | None = None) -> Assignment:
 
     The arguments and errors are those of `lsap`.
     """
-    out, _ = _solve("lbap", costs, scale, [])
-    return Assignment(_number(scale)(out["cost"]), _ints(out["permutation"]))
+    _, out = _solve("lbap", costs, scale)
+    return Assignment(_unscale(out["cost"], scale), _ints(out["permutation"]))
 
 
 def klsap(costs: Costs, k: int, *, scale: float | None = None) -> list[Assignment]:
@@ -114,10 +107,9 @@ def klsap(costs: Costs, k: int, *, scale: float | None = None) -> list[Assignmen
     k = operator.index(k)
     if k < 1:
         raise InvalidProblemError(f"k must be at least 1, not {k}")
-    out, _ = _solve("klsap", costs, scale, [f"-k={k}"], infeasible_ok=True)
-    number = _number(scale)
+    _, out = _solve("klsap", costs, scale, f"-k={k}", infeasible_ok=True)
     return [
-        Assignment(number(a["cost"]), _ints(a["permutation"]))
+        Assignment(_unscale(a["cost"], scale), _ints(a["permutation"]))
         for a in out["assignments"]
     ]
 
@@ -132,7 +124,7 @@ def mcm(graph: Costs) -> Matching:
     Raises:
         InvalidProblemError: The input is malformed.
     """
-    out = run("mcm", graph_to_json(graph))
+    out = run("mcm", encode_graph(graph))
     return Matching(out["size"], out["perfect"], _ints(out["matching"]))
 
 
@@ -140,24 +132,21 @@ def _solve(
     solver: str,
     costs: Costs,
     scale: float | None,
-    args: list[str],
+    *args: str,
     infeasible_ok: bool = False,
-) -> tuple[dict[str, Any], Any]:
-    if scale is not None:
-        if not (math.isfinite(scale) and scale > 0):
-            raise InvalidProblemError(f"scale must be positive and finite, not {scale}")
-        args = [*args, f"-scale={float(scale)!r}"]
-    edges = to_edges(costs)
-    dense = to_dense(costs) if edges is None else None
-    out = run(solver, costs_to_json(dense, edges, scale is not None), *args)
+) -> tuple[CostProblem, dict[str, Any]]:
+    if scale is not None and not (math.isfinite(scale) and scale > 0):
+        raise InvalidProblemError(f"scale must be positive and finite, not {scale}")
+    problem = to_costs(costs, scale)
+    out = run(solver, problem.encode(), *args)
     if out["status"] == "infeasible" and not infeasible_ok:
         raise InfeasibleError("no perfect assignment exists")
-    return out, edges
+    return problem, out
 
 
-def _number(scale: float | None) -> type[int] | type[float]:
-    """Return the type of reported costs. The binaries print a float 2.0 as 2."""
-    return int if scale is None else float
+def _unscale(x: Any, scale: float | None) -> Any:
+    """Undo the scaling of an int or an integer array."""
+    return x if scale is None else x / float(scale)
 
 
 def _ints(x: list[int]) -> NDArray[np.int64]:

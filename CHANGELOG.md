@@ -6,6 +6,13 @@ New:
 
 * #45: `apsolve`, a Python package in `python/` that runs the `lsap`, `klsap`,
   `lbap` and `mcm` binaries. It isn't on PyPI yet.
+* #47: The binaries also read a binary input format, described in the README.
+  It avoids most of the cost of JSON on large dense problems.
+
+Changed:
+
+* #47: The `lsap` and `klsap` binaries exit 3, not 1, when solving would
+  overflow. Scripts that test for exit code 1 exactly should test for nonzero.
 
 ## v0.6.0
 

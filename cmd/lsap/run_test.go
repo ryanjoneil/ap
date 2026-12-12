@@ -60,7 +60,7 @@ func TestInvalid(t *testing.T) {
 func TestOverflow(t *testing.T) {
 	code, out, errOut := runString(nil, `[[4000000000000000000]]`)
 	want := "lsap: ap: arithmetic overflow; use a smaller -scale or smaller costs\n"
-	if code != 1 || out != "" || errOut != want {
+	if code != 3 || out != "" || errOut != want {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }

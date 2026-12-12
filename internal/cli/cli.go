@@ -1,8 +1,8 @@
-// Package cli holds the plumbing shared by the command-line binaries: JSON
-// input formats, the -scale flag, flag parsing and exit codes, and JSON
-// output.
+// Package cli holds the plumbing shared by the command-line binaries: the JSON
+// and binary input formats, the -scale flag, flag parsing and exit codes, and
+// JSON output.
 //
-// It validates JSON shape, integer-ness, int64 range and scale. It does not
+// It validates input shape, integer-ness, int64 range and scale. It does not
 // check squareness or whether edge endpoints are in range; the solvers'
 // constructors do that.
 package cli
@@ -90,6 +90,13 @@ func Fail(stderr io.Writer, name string, err error) int {
 	}
 	_, _ = io.WriteString(stderr, msg+"\n")
 	return 1
+}
+
+// FailOverflow reports err, an ap.ErrOverflow, like Fail, but returns exit code
+// 3, so that callers can tell it from invalid input without reading the message.
+func FailOverflow(stderr io.Writer, name string, err error) int {
+	Fail(stderr, name, fmt.Errorf("%w; use a smaller -scale or smaller costs", err))
+	return 3
 }
 
 // Write encodes v to stdout as one JSON value followed by a newline.

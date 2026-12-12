@@ -60,10 +60,10 @@ an empty list for an infeasible problem instead of raising.
 
 ## How it works
 
-Each call runs a bundled binary once and exchanges JSON over standard input and
-output. Starting the process takes a few milliseconds, so this doesn't suit
-many tiny problems. The [design](../docs/superpowers/specs/2026-12-11-python-design.md) covers the planned binary
-format, which avoids the cost of JSON on large dense problems.
+Each call runs a bundled binary once, sending the problem in a
+[binary format](../README.md#binary-input) and reading JSON back. Starting the
+process takes about 2 ms, so this doesn't suit many tiny problems. See the
+[design](../docs/superpowers/specs/2026-12-11-python-design.md).
 
 ## Develop
 

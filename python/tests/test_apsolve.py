@@ -1,7 +1,9 @@
 """Check every solver against brute force, and the translation at the edges."""
 
 import itertools
+import json
 import os
+import subprocess
 
 import numpy as np
 import pytest
@@ -146,6 +148,47 @@ def test_scale():
     assert [a.cost for a in ap.klsap(c, 5, scale=100)] == [2.75, 4]
 
 
+def test_scale_and_reduced_costs_match_the_cli():
+    """Python scales and prices; the CLI's own -scale and -rc must agree."""
+    rng = np.random.default_rng(4)
+    halves = np.array([[0.5, -0.5, 1.5], [2.5, -2.5, 0.49999999999999994], [7, 0, 1]])
+    for c in (halves, *(rng.normal(0, 100, (n, n)).round(3) for n in (1, 4, 9))):
+        for scale in (1, 10, 0.1, 1000 / 3):
+            cli = json.loads(
+                subprocess.run(
+                    [_run._BIN / "lsap", "-dual", "-rc", f"-scale={float(scale)!r}"],
+                    input=json.dumps(c.tolist()).encode(),
+                    capture_output=True,
+                    check=True,
+                ).stdout
+            )
+            r = ap.lsap(c, scale=scale, duals=True, reduced_costs=True)
+            assert r.cost == cli["cost"]
+            assert r.permutation.tolist() == cli["permutation"]
+            assert r.u.tolist() == cli["dual"]["u"]
+            assert r.v.tolist() == cli["dual"]["v"]
+            assert r.reduced_costs.tolist() == cli["rc"]
+
+
+def test_memory_layouts():
+    """Byte order, strides and Fortran order don't reach the binaries."""
+    c = np.arange(16).reshape(4, 4) ** 2 % 13
+    want = ap.lsap(c).cost
+    for x in (c.astype(">i8"), np.asfortranarray(c), c[::-1], c[:, ::-1], c.T):
+        assert ap.lsap(x).cost == want
+    g = np.zeros((4, 6), bool)
+    g[0, 5] = g[3, 5] = g[1, 0] = True
+    assert ap.mcm(g[::2, ::-1]).size == 1
+    assert ap.mcm(np.asfortranarray(g)).size == 2
+
+
+def test_input_is_not_modified():
+    c = np.array([[1.5, 2.0], [2.0, 1.5]])
+    before = c.copy()
+    ap.lsap(c, scale=10, duals=True, reduced_costs=True)
+    np.testing.assert_array_equal(c, before)
+
+
 def test_large_integers_are_exact():
     big = 2**60 + 1
     assert ap.lsap([[big]], duals=True).cost == big
@@ -193,8 +236,13 @@ def test_invalid_arguments():
     for scale in (0, -1, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="scale"):
             ap.lsap(COSTS, scale=scale)
+    for costs, scale in (([[1e300]], 1e300), ([[1e10]], 1e10)):
+        with pytest.raises(ValueError, match="64-bit"):
+            ap.lsap(costs, scale=scale)
     with pytest.raises(ValueError, match="2-D"):
         ap.mcm([True])
+    with pytest.raises(ValueError, match="negative"):
+        ap.mcm(ap.Edges((-1, 2), [], []))
 
 
 def test_errors():
