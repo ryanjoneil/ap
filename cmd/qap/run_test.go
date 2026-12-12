@@ -120,12 +120,13 @@ func TestWorkers(t *testing.T) {
 		}
 	}
 
-	// The exact search keeps every worker until the time limit.
+	// The exact search keeps every worker until the time limit. With no
+	// iterations, a tabu search on one goroutine would use up some of it.
 	before := runtime.NumGoroutine()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runString([]string{"-workers", "5", "-time", "200ms", "-iterations", "0"}, random())
+		runString([]string{"-workers", "5", "-time", "200ms", "-iterations", "1"}, random())
 	}()
 	most := 0
 	for running := true; running; {
