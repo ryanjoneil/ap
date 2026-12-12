@@ -62,7 +62,10 @@ func TestWorkers(t *testing.T) {
 		for _, in := range ins {
 			for _, k := range []int{1, 2, 10, 60} {
 				name := fmt.Sprintf("%s n=%d k=%d", in.name, n, k)
-				checkWorkers(t, name, func() (*klsap.KLSAP[int64], error) { return in.build(k) })
+				err := checkWorkers(t, name, func() (*klsap.KLSAP[int64], error) { return in.build(k) })
+				if err != ap.ErrInfeasible {
+					t.Fatalf("%s: the ranking ended with %v; want %v", name, err, ap.ErrInfeasible)
+				}
 			}
 		}
 	}
