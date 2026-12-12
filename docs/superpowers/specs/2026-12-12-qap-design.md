@@ -1,6 +1,7 @@
 # Quadratic assignment (`qap`): design
 
-Issue #25. Milestone v0.7. Status: draft, for the owner's review.
+Issue #25. Milestone v0.7. Status: approved by the owner on
+2026-12-12.
 
 ## Why
 
@@ -224,13 +225,12 @@ read yet; the builder checks each against the original where it's available.
 - R.E. Burkard, S.E. Karisch, F. Rendl. QAPLIB - a quadratic assignment
   problem library. *J. Glob. Optim.* 10:391–403, 1997. [155]
 
-## For the owner to decide
+## Decided by the owner (2026-12-12)
 
-1. **Scope of the exact solver.** Is n up to about 15 enough for v0.7, with a
-   stronger bound as a follow-up? Proposed: yes.
-2. **`Assign(ctx)`.** Is breaking the shared shape acceptable, so that a solve
-   can be stopped? Proposed: yes.
-3. **No `Fix` in v0.7.** Proposed: leave it out.
+1. The exact solver aims at n up to about 15 in v0.7. A stronger bound is a
+   follow-up.
+2. `Assign` takes a context. The other solvers keep `Assign()`.
+3. `Fix` waits.
 
 ## Left to the builder
 
