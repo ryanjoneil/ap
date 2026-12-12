@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "apsolve"
+version = "0.1.0.dev0"
+description = "Assignment problem solvers: LSAP, k-best LSAP, bottleneck assignment and bipartite matching"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0 AND BSD-3-Clause"
+license-files = ["LICENSE", "LICENSE-go"]
+dependencies = ["numpy>=1.23"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Go",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "scipy", "ruff", "mypy"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/apsolve"]
+artifacts = ["src/apsolve/_bin/*"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "D1"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D1"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

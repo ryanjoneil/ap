@@ -1,11 +1,11 @@
 # `ap`: assignment problem solvers for go
 
 This package provides data structures common to formulating and solving
-[assignment problems][ap], as well as codes for solving three variants: the
-linear sum assignment problem (LSAP), maximum cardinality bipartite matching
-(MCM), and the linear bottleneck assignment problem (LBAP), and for ranking the
-k best LSAP assignments (k-best LSAP). More details about these can be found
-in:
+[assignment problems][ap], as well as codes for solving four variants: the linear
+sum assignment problem (LSAP), maximum cardinality bipartite matching (MCM), the
+linear bottleneck assignment problem (LBAP), and the quadratic assignment
+problem (QAP); and for ranking the k best LSAP assignments (k-best LSAP). More
+details about these can be found in:
 
 ```text
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
@@ -28,22 +28,28 @@ possible in a bipartite graph, no two of which share a vertex.
 
 ## Quick Start: CLI
 
-There is one binary per solver: `lsap`, `mcm`, `lbap` and `klsap`. Install them
-using Go.
+There is one binary per solver: `lsap`, `mcm`, `lbap`, `klsap` and `qap`. Install
+them using Go.
 
 ```bash
 go install github.com/ryanjoneil/ap/cmd/lsap@latest
 go install github.com/ryanjoneil/ap/cmd/mcm@latest
 go install github.com/ryanjoneil/ap/cmd/lbap@latest
 go install github.com/ryanjoneil/ap/cmd/klsap@latest
+go install github.com/ryanjoneil/ap/cmd/qap@latest
 ```
 
 All of them read one JSON value from standard input and write one JSON object to
 standard output. A top-level array is dense input, and a top-level object is
-sparse input. The output always has a `"status"` of `"optimal"` or
-`"infeasible"`, and both exit 0. Invalid input or a bad flag writes
+sparse input, except for `qap`, whose input is always an object. The output always
+has a `"status"` of `"optimal"` or `"infeasible"`, or, from `qap` only,
+`"feasible"`, and all of them exit 0. Invalid input or a bad flag writes
 `<binary>: <message>` to standard error, writes nothing to standard output and
-exits 1.
+exits 1. `lsap`, `klsap` and `qap` do the same but exit 3 if solving would
+overflow 64-bit integers.
+
+Programs can send a [binary format](#binary-input) instead of JSON, which is
+much faster for large dense problems.
 
 ### `lsap`
 
@@ -311,6 +317,100 @@ Flags:
     	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
 ```
 
+### `qap`
+
+`qap` reads two square matrices, the flow `a` between facilities and the distance
+`b` between locations, and optionally a matrix `c` of placement costs. It looks
+for the permutation that minimizes the total flow times distance plus placement
+costs.
+
+```bash
+cat <<EOF | qap
+{
+    "a": [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]],
+    "b": [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
+}
+EOF
+```
+
+```json
+{"status":"optimal","cost":36,"bound":36,"permutation":[0,1,2,3]}
+```
+
+This problem is far harder than the others, and proving optimality is practical
+only for small ones, of size 15 or so. When the `-time` limit ends the proof, the
+status is `"feasible"`, and the optimal cost is between `"bound"` and `"cost"`.
+
+```bash
+qap -h
+```
+
+```text
+qap solves quadratic assignment problems. Given square matrices a (the flow
+between facilities), b (the distance between locations) and optionally c (the
+cost of placing a facility at a location), it finds the permutation p that
+minimizes the sum of a[i][k]*b[p[i]][p[k]] over all i and k, plus the sum of
+c[i][p[i]] over all i.
+
+Input is a JSON object {"a": [[...]], "b": [[...]], "c": [[...]]}. Numbers must
+be integers unless -scale s is given, which multiplies a and b by s and c by s*s
+and rounds them to integers. The reported cost and bound are divided by s*s.
+
+It first looks for a good solution with a tabu search, then for a proof that it
+or a better one is optimal, which is practical only for small problems. The
+output has a "status" of "optimal", or "feasible" if the time limit ended the
+proof. No solution costs less than "bound".
+
+Usage:
+
+qap < input.json -time 1m > output.json
+
+cat <<EOF | qap | jq
+{
+	"a": [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]],
+	"b": [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
+}
+EOF
+
+Flags:
+  -cycles
+    	output cyclic assignment form
+  -heuristic
+    	run only the tabu search, without trying to prove optimality
+  -iterations int
+    	iterations of the tabu search (default 10000)
+  -matrix
+    	output matrix assignment form
+  -scale s
+    	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
+  -seed uint
+    	random seed of the tabu search
+  -time duration
+    	time limit for proving optimality, after the tabu search (0 means none) (default 10s)
+```
+
+### Binary input
+
+Every binary also reads a binary format, recognized by its first byte. Output is
+still JSON. All values are little-endian.
+
+| bytes | field |
+|---|---|
+| 0-3 | `0x00 'A' 'P' 'B'` |
+| 4-5 | version, `uint16`: 1 |
+| 6-7 | kind, `uint16`: 1 dense costs, 2 sparse costs, 3 dense graph, 4 sparse graph, 5 quadratic assignment |
+| 8-31 | rows, columns and edges, `uint64` each; edges is 0 for a dense problem |
+| 32- | the problem |
+
+A dense problem is its entries row by row: `int64` costs, or one byte, 0 or 1,
+per entry of a graph. A sparse problem is every edge's row, then every edge's
+column, then, for costs, every edge's cost, all `int64`. `mcm` reads graphs,
+`qap` reads kind 5, and the others read costs. Costs are integers, so `-scale`
+isn't allowed.
+
+For kind 5, the problem is the matrices `a`, `b` and optionally `c`, each stored
+as dense costs, and the edges field is their number, 2 or 3.
+
 ## Quick Start: Packages
 
 Examples are available in the [package docs][docs].
@@ -509,6 +609,54 @@ for {
 // [2 3 1 0] 280
 ```
 
+### `ap/qap`: quadratic assignment problem solver
+
+Package `ap/qap` solves the quadratic assignment problem (QAP), where the cost
+of assigning a row depends on where the other rows go. Given a flow matrix `a`
+between facilities, a distance matrix `b` between locations and optional
+placement costs `c`, it minimizes `∑_i,k a_ik * b_φ(i)φ(k) + ∑_i c_iφ(i)` over
+permutations φ.
+
+```bash
+go get github.com/ryanjoneil/ap/qap
+```
+
+The QAP is far harder than the other problems here. `Assign` proves optimality
+by branch-and-bound, which may take seconds for n = 15 and years for n = 30. So
+it takes a context, and when stopped it returns the best permutation found, with
+`Cost` and `Bound` on either side of the optimal cost.
+
+```go
+flow := [][]int{{0, 5, 2, 0}, {5, 0, 3, 1}, {2, 3, 0, 4}, {0, 1, 4, 0}}
+distance := [][]int{{0, 1, 2, 3}, {1, 0, 1, 2}, {2, 1, 0, 1}, {3, 2, 1, 0}}
+q, err := qap.New(flow, distance, nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+defer cancel()
+p, err := q.Assign(ctx)
+if err != nil {
+    log.Fatal(err) // or use p, the best permutation found
+}
+fmt.Println(p, q.Cost(), q.Optimal()) // [0 1 2 3] 36 true
+```
+
+For larger problems, `Search` looks for a good solution with a tabu search. It
+takes a number of iterations and a random seed, and proves nothing. It can be
+called repeatedly with different seeds, and keeps the best solution.
+
+```go
+p = q.Search(100_000, 1)
+fmt.Println(p, q.Cost())
+```
+
+## Python
+
+The [`apsolve`](python/README.md) package in `python/` runs these solvers from
+Python.
+
 ## Benchmarks
 
 Every solver has Go benchmarks, run with `go test -bench .`. The large ones
@@ -519,19 +667,25 @@ use the instance classes of the book's Section 4.10.1 at n = 1,000 to
 AP_BENCH_LARGE=1 go test -p 1 -run '^$' -bench Large ./lsap ./klsap
 ```
 
+`qap` also has benchmarks on QAPLIB, whose files you download yourself.
+
 See [bench/RESULTS.md](bench/RESULTS.md) for results and
 [bench/README.md](bench/README.md) for how to run and compare them.
 
 ## References
 
 The package documentation cites the book and the algorithm papers below. The
-Goldberg–Kennedy and Machol–Wien papers are the sources of instance classes
-used by the benchmark generators (`internal/instances`).
+Burkard–Karisch–Rendl, Goldberg–Kennedy, Machol–Wien and Nugent–Vollmann–Ruml
+papers are the sources of instances used by the benchmarks.
 
 ```text
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
 "Assignment Problems - Revised Reprint."
 Society for Industrial and Applied Mathematics (2012).
+
+R.E. Burkard, S.E. Karisch, and F. Rendl.
+"QAPLIB - a quadratic assignment problem library."
+Journal of Global Optimization 10 (1997): 391-403.
 
 Giorgio Carpaneto, Silvano Martello, and Paolo Toth.
 "Algorithms and codes for the assignment problem."
@@ -539,9 +693,17 @@ In B. Simeone, P. Toth, G. Gallo, F. Maffioli, and S. Pallottino,
 editors, "Fortran Codes for Network Optimization."
 Annals of Operations Research 13 (1988): 193-223. Baltzer, Basel.
 
+A.M. Frieze, J. Yadegar, S. El-Horbaty, and D. Parkinson.
+"Algorithms for assignment problems on an array processor."
+Parallel Computing 11 (1989): 151-162.
+
 R. Garfinkel.
 "An improved algorithm for the bottleneck assignment problem."
 Operations Research 19 (1971): 1747–1751.
+
+P.C. Gilmore.
+"Optimal and suboptimal algorithms for the quadratic assignment problem."
+SIAM Journal on Applied Mathematics 10 (1962): 305-313.
 
 A.V. Goldberg and R. Kennedy. An efficient cost scaling algorithm for
 the assignment problem. Math. Program., 71:153-177, 1995.
@@ -555,19 +717,50 @@ Roy Jonker and Anton Volgenant.
 assignment problems."
 Computing 38 (1987): 325-340.
 
+T.C. Koopmans and M.J. Beckmann.
+"Assignment problems and the location of economic activities."
+Econometrica 25 (1957): 53-76.
+
+E.L. Lawler.
+"The quadratic assignment problem."
+Management Science 9 (1963): 586-599.
+
 R.E. Machol and M. Wien. A hard assignment problem. Oper. Res.,
 24:190-192, 1976.
 
 R.E. Machol and M. Wien. Errata. Oper. Res., 25:364, 1977.
 
+T. Mautor and C. Roucairol.
+"A new exact algorithm for the solution of quadratic assignment problems."
+Discrete Applied Mathematics 55 (1994): 281-293.
+
 Katta G. Murty.
 "An algorithm for ranking all the assignments in order of increasing cost."
 Operations Research 16(3) (1968): 682-687.
+
+C.E. Nugent, T.E. Vollmann, and J. Ruml.
+"An experimental comparison of techniques for the assignment of facilities to
+locations."
+Operations Research 16 (1968): 150-173.
+
+Gerald Paul.
+"An efficient implementation of the robust tabu search heuristic for sparse
+quadratic assignment problems."
+arXiv:1009.4880 (2010).
+
+Gerald Paul.
+"Comparative performance of tabu search and simulated annealing heuristics for
+the quadratic assignment problem."
+arXiv:1010.0157 (2010).
 
 C.R. Pedersen, L.R. Nielsen, and K.A. Andersen.
 "A note on ranking assignments using reoptimization."
 Technical Report 2005/2, Department of Mathematical Sciences,
 University of Aarhus (2005).
+
+E.D. Taillard.
+"Robust taboo search for the quadratic assignment problem."
+Parallel Computing 17 (1991): 443-455.
 ```
 
 [ap]:   https://en.wikipedia.org/wiki/Assignment_problem

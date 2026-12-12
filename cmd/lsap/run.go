@@ -90,7 +90,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return write(stdout, stderr, output{Status: cli.StatusInfeasible})
 	}
 	if errors.Is(err, ap.ErrOverflow) {
-		return cli.Fail(stderr, name, fmt.Errorf("%w; use a smaller -scale or smaller costs", err))
+		return cli.FailOverflow(stderr, name, err)
 	}
 	if err != nil {
 		return cli.Fail(stderr, name, err)

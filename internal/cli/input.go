@@ -27,6 +27,11 @@ type Pairs struct {
 	Edges  []ap.Pair // set for sparse input
 }
 
+// QAP is a parsed quadratic assignment problem.
+type QAP struct {
+	A, B, C [][]int64 // Not checked for shape. C is nil if there are no linear costs.
+}
+
 // number is a JSON number kept as its literal text. Unlike json.Number it
 // rejects quoted strings.
 type number string
@@ -56,29 +61,30 @@ type sparsePairs struct {
 // literals with a fraction or exponent, such as 5.0 or 1e3, whose value is an
 // integer of magnitude at most 2^53. Otherwise each cost becomes
 // math.Round(cost*scale). Scale must not be negative, NaN or infinite.
+//
+// Input that begins with a zero byte is read in the binary format instead,
+// which holds integer costs, so scale must be 0.
 func ReadCosts(r io.Reader, scale float64) (Costs, error) {
-	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 {
-		return Costs{}, fmt.Errorf("invalid -scale %v: must be a positive finite number", scale)
+	if err := checkScale(scale); err != nil {
+		return Costs{}, err
 	}
-	dec, first, err := open(r)
+	br, first, err := open(r)
 	if err != nil {
 		return Costs{}, err
 	}
+	if first == magic[0] {
+		return readCostsBinary(br, scale)
+	}
+	dec := json.NewDecoder(br)
 	switch first {
 	case '[':
 		var rows [][]number
 		if err := decode(dec, &rows, false); err != nil {
 			return Costs{}, err
 		}
-		dense := make([][]int64, len(rows))
-		for i, row := range rows {
-			out := make([]int64, len(row))
-			for j, s := range row {
-				if out[j], err = cost(s, scale); err != nil {
-					return Costs{}, fmt.Errorf("row %d, column %d: %w", i, j, err)
-				}
-			}
-			dense[i] = out
+		dense, err := matrix(rows, scale)
+		if err != nil {
+			return Costs{}, err
 		}
 		return Costs{N: len(dense), Dense: dense}, nil
 	case '{':
@@ -116,12 +122,17 @@ func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 
 // ReadPairs reads one JSON bipartite graph from r: a top-level array of
 // boolean rows is dense, a top-level object
-// {"nu": NU, "nv": NV, "edges": [[u, v], ...]} is sparse.
+// {"nu": NU, "nv": NV, "edges": [[u, v], ...]} is sparse. Input that begins
+// with a zero byte is read in the binary format instead.
 func ReadPairs(r io.Reader) (Pairs, error) {
-	dec, first, err := open(r)
+	br, first, err := open(r)
 	if err != nil {
 		return Pairs{}, err
 	}
+	if first == magic[0] {
+		return readPairsBinary(br)
+	}
+	dec := json.NewDecoder(br)
 	switch first {
 	case '[':
 		var rows [][]bool
@@ -166,9 +177,89 @@ func ReadPairs(r io.Reader) (Pairs, error) {
 	return Pairs{}, errors.New("input must be a JSON array (dense) or object (sparse)")
 }
 
-// open peeks at the first non-whitespace byte of r and returns a decoder
-// positioned at the start of the value.
-func open(r io.Reader) (*json.Decoder, byte, error) {
+// ReadQAP reads one JSON quadratic assignment problem from r, an object
+// {"a": [[...]], "b": [[...]], "c": [[...]]} in which "c" is optional. Numbers
+// are read as by ReadCosts, with scale applied to a and b, and its square to c,
+// so that every cost is scaled by QAPScale(scale). Input that begins with a zero
+// byte is read in the binary format instead, and scale must be 0.
+func ReadQAP(r io.Reader, scale float64) (QAP, error) {
+	if err := checkScale(scale); err != nil {
+		return QAP{}, err
+	}
+	square := QAPScale(scale)
+	if scale != 0 && (square == 0 || math.IsInf(square, 0)) {
+		return QAP{}, fmt.Errorf("invalid -scale %v: its square is out of range", scale)
+	}
+	br, first, err := open(r)
+	if err != nil {
+		return QAP{}, err
+	}
+	switch first {
+	case magic[0]:
+		return readQAPBinary(br, scale)
+	case '{':
+	default:
+		return QAP{}, errors.New(`input must be a JSON object with "a", "b" and optionally "c"`)
+	}
+
+	var in struct {
+		A [][]number `json:"a"`
+		B [][]number `json:"b"`
+		C [][]number `json:"c"`
+	}
+	if err := decode(json.NewDecoder(br), &in, true); err != nil {
+		return QAP{}, err
+	}
+	var p QAP
+	for _, m := range []struct {
+		name  string
+		in    [][]number
+		out   *[][]int64
+		scale float64
+	}{{"a", in.A, &p.A, scale}, {"b", in.B, &p.B, scale}, {"c", in.C, &p.C, square}} {
+		if m.in == nil {
+			if m.name != "c" {
+				return QAP{}, fmt.Errorf("%s: missing", m.name)
+			}
+			continue
+		}
+		if *m.out, err = matrix(m.in, m.scale); err != nil {
+			return QAP{}, fmt.Errorf("%s: %w", m.name, err)
+		}
+	}
+	return p, nil
+}
+
+// QAPScale returns how much ReadQAP scales the costs of a quadratic assignment
+// problem by. They are products of entries of two matrices, so it is the square
+// of the scale of each.
+func QAPScale(scale float64) float64 { return scale * scale }
+
+func checkScale(scale float64) error {
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0 {
+		return fmt.Errorf("invalid -scale %v: must be a positive finite number", scale)
+	}
+	return nil
+}
+
+// matrix converts JSON numbers to int64 costs, applying scale if nonzero.
+func matrix(rows [][]number, scale float64) ([][]int64, error) {
+	m := make([][]int64, len(rows))
+	for i, row := range rows {
+		m[i] = make([]int64, len(row))
+		for j, s := range row {
+			var err error
+			if m[i][j], err = cost(s, scale); err != nil {
+				return nil, fmt.Errorf("row %d, column %d: %w", i, j, err)
+			}
+		}
+	}
+	return m, nil
+}
+
+// open peeks at the first non-whitespace byte of r and returns a reader
+// positioned at it.
+func open(r io.Reader) (*bufio.Reader, byte, error) {
 	br := bufio.NewReader(r)
 	for {
 		b, err := br.ReadByte()
@@ -184,9 +275,7 @@ func open(r io.Reader) (*json.Decoder, byte, error) {
 		if err := br.UnreadByte(); err != nil {
 			return nil, 0, err
 		}
-		dec := json.NewDecoder(br)
-		dec.UseNumber()
-		return dec, b, nil
+		return br, b, nil
 	}
 }
 

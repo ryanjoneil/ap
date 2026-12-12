@@ -109,3 +109,42 @@ func enumerate(
 
 	rec(0, 0)
 }
+
+// MinQAP returns the minimum of ∑_i ∑_k a[i][k]·b[φ(i)][φ(k)] + ∑_i c[i][φ(i)]
+// over the permutations φ that agree with fixed, where fixed[i] is the column
+// required for row i, or -1 for any. A nil c means no linear costs. feasible is
+// false if fixed requires one column twice.
+func MinQAP(a, b, c [][]int64, fixed []int) (best int64, feasible bool) {
+	n := len(a)
+	ok := make([][]bool, n)
+	phi := make([][]int64, n) // phi[i][j] = j, so that visits see the permutation.
+	for i := range ok {
+		ok[i] = make([]bool, n)
+		phi[i] = make([]int64, n)
+		for j := range ok[i] {
+			ok[i][j] = fixed[i] < 0 || fixed[i] == j
+			phi[i][j] = int64(j)
+		}
+	}
+	// Pack each permutation into one integer, n digits in base n.
+	pack := func(acc, j int64) int64 { return acc*int64(n) + j }
+	p := make([]int64, n)
+	enumerate(phi, ok, pack, func(code int64) {
+		for i := n - 1; i >= 0; i-- {
+			p[i], code = code%int64(n), code/int64(n)
+		}
+		var z int64
+		for i := range n {
+			for k := range n {
+				z += a[i][k] * b[p[i]][p[k]]
+			}
+			if c != nil {
+				z += c[i][p[i]]
+			}
+		}
+		if !feasible || z < best {
+			best, feasible = z, true
+		}
+	})
+	return best, feasible
+}

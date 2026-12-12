@@ -49,3 +49,25 @@ func TestAllSums(t *testing.T) {
 		t.Errorf("AllSums with row 0 forbidden = %v; want nil", got)
 	}
 }
+
+func TestMinQAP(t *testing.T) {
+	a := [][]int64{{0, 3}, {1, 0}}
+	b := [][]int64{{5, 10}, {20, 7}}
+	c := [][]int64{{100, 0}, {0, 0}}
+	// φ = (0, 1) costs 3·10 + 1·20 = 50, and φ = (1, 0) costs 3·20 + 1·10 = 70.
+	for _, tt := range []struct {
+		c     [][]int64
+		fixed []int
+		want  int64
+		ok    bool
+	}{
+		{nil, []int{-1, -1}, 50, true},
+		{c, []int{-1, -1}, 70, true},
+		{nil, []int{1, -1}, 70, true},
+		{nil, []int{1, 1}, 0, false},
+	} {
+		if got, ok := MinQAP(a, b, tt.c, tt.fixed); got != tt.want || ok != tt.ok {
+			t.Errorf("c %v fixed %v: got %d, %v; want %d, %v", tt.c, tt.fixed, got, ok, tt.want, tt.ok)
+		}
+	}
+}
