@@ -10,7 +10,7 @@ import pytest
 import scipy.sparse as sp
 
 import apsolve as ap
-from apsolve import _run
+from apsolve import _run, _solvers
 
 COSTS = [[90, 76, 75, 70], [35, 85, 55, 65], [125, 95, 90, 105], [45, 110, 95, 115]]
 EDGES = ([0, 0, 1, 1, 2, 2], [0, 1, 0, 2, 1, 2], [4, 1, 2, 6, 3, 5])
@@ -308,6 +308,53 @@ def test_qap_stopped():
     assert h.permutation.tolist() != other.permutation.tolist()
 
 
+def test_qap_starts():
+    rng = np.random.default_rng(6)
+    a, b = rng.integers(0, 100, (2, 30, 30))
+
+    def search(**kwargs):
+        return ap.qap(a, b, iterations=50, heuristic=True, **kwargs)
+
+    # min keeps the earliest seed if several find the cheapest solution.
+    best = min((search(seed=s) for s in range(3, 9)), key=lambda r: r.cost)
+    assert best.cost < search(seed=3).cost
+    for workers in (0, 1, 3):
+        r = search(seed=3, starts=6, workers=workers)
+        assert (r.cost, list(r.permutation)) == (best.cost, list(best.permutation))
+
+
+def test_workers(monkeypatch):
+    rng = np.random.default_rng(8)
+    costs = rng.integers(0, 3, (7, 7))  # Many ties.
+    a, b = rng.integers(0, 10, (2, 8, 8))
+    ranking, cost = ap.klsap(costs, 50), ap.qap(a, b).cost
+    for workers in (0, 1, 3):
+        got = ap.klsap(costs, 50, workers=workers)
+        for x, y in zip(got, ranking, strict=True):
+            assert (x.cost, list(x.permutation)) == (y.cost, list(y.permutation))
+        r = ap.qap(a, b, workers=workers)
+        assert r.optimal and r.cost == cost == qap_cost(a, b, None, r.permutation)
+
+    # Results don't show how many workers there were, so check what is asked for.
+    calls = []
+
+    def spy(name, problem, *args):
+        calls.append(args)
+        return _run.run(name, problem, *args)
+
+    monkeypatch.setattr(_solvers, "run", spy)
+    for workers in (0, 1, 3):
+        ap.klsap(costs, 2, workers=workers)
+        ap.qap(a, b, workers=workers)
+        assert all(f"-workers={workers}" in args for args in calls[-2:])
+
+    for solve, args in ((ap.klsap, (costs, 2)), (ap.qap, (a, b))):
+        with pytest.raises(ap.InvalidProblemError, match="workers"):
+            solve(*args, workers=-1)
+        with pytest.raises(TypeError):
+            solve(*args, workers=1.5)
+
+
 def test_qap_scale_matches_the_cli():
     rng = np.random.default_rng(7)
     a, b, c = (rng.normal(0, 3, (5, 5)).round(2) for _ in range(3))
@@ -344,6 +391,8 @@ def test_qap_invalid():
         ({"iterations": -1}, "iterations"),
         ({"seed": -1}, "seed"),
         ({"seed": 2**64}, "seed"),
+        ({"starts": 0}, "starts"),
+        ({"starts": 2**63}, "starts"),
         ({"time_limit": 0}, "time_limit"),
         ({"time_limit": float("inf")}, "time_limit"),
         ({"scale": 0}, "scale"),

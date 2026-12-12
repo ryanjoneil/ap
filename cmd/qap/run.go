@@ -30,6 +30,10 @@ or a better one is optimal, which is practical only for small problems. The
 output has a "status" of "optimal", or "feasible" if the time limit ended the
 proof. No solution costs less than "bound".
 
+With several -workers, the tabu searches of -starts run in parallel, and so does
+the proof. The cost proven optimal is the same for any number of them, but the
+permutation may be a different optimal one each time.
+
 Usage:
 
 qap < input.json -time 1m > output.json
@@ -43,6 +47,9 @@ EOF
 
 Flags:
 `
+
+// maxStarts keeps a mistyped -starts from using up the memory.
+const maxStarts = 1_000_000
 
 type output struct {
 	Status      string         `json:"status"`
@@ -62,7 +69,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	matrix := fs.Bool("matrix", false, "output matrix assignment form")
 	scale := cli.ScaleFlag(fs)
 	seed := fs.Uint64("seed", 0, "random seed of the tabu search")
+	starts := fs.Int("starts", 1, "run a tabu search for each of `s` seeds, from -seed up, and keep the best solution")
 	limit := fs.Duration("time", 10*time.Second, "time limit for proving optimality, after the tabu search (0 means none)")
+	workers := cli.WorkersFlag(fs)
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(fs.Output(), usageText)
 		fs.PrintDefaults()
@@ -73,8 +82,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *iterations < 0 {
 		return cli.Fail(stderr, name, errors.New("-iterations must not be negative"))
 	}
+	if *starts < 1 || *starts > maxStarts {
+		return cli.Fail(stderr, name, fmt.Errorf("-starts must be from 1 to %d", maxStarts))
+	}
 	if *limit < 0 {
 		return cli.Fail(stderr, name, errors.New("-time must not be negative"))
+	}
+	if err := cli.CheckWorkers(*workers); err != nil {
+		return cli.Fail(stderr, name, err)
 	}
 
 	in, err := cli.ReadQAP(stdin, *scale)
@@ -86,7 +101,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cli.Fail(stderr, name, err)
 	}
 
-	p := q.Search(*iterations, *seed)
+	q.SetWorkers(*workers)
+
+	seeds := make([]uint64, *starts)
+	for i := range seeds {
+		seeds[i] = *seed + uint64(i) // After the largest seed comes 0.
+	}
+	p := q.Search(*iterations, seeds...)
 	if !*heuristic {
 		ctx := context.Background()
 		if *limit > 0 {

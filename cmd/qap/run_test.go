@@ -5,8 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ryanjoneil/ap"
+	"github.com/ryanjoneil/ap/qap"
 )
 
 func runString(args []string, in string) (code int, out, errOut string) {
@@ -42,7 +48,8 @@ func TestOutput(t *testing.T) {
 	}
 }
 
-func TestTimeLimit(t *testing.T) {
+// random is a problem of size 30, far too large to solve.
+func random() string {
 	rng := rand.New(rand.NewPCG(1, 1))
 	m := func() string {
 		x := make([][]int, 30)
@@ -54,16 +61,88 @@ func TestTimeLimit(t *testing.T) {
 		b, _ := json.Marshal(x)
 		return string(b)
 	}
-	in := fmt.Sprintf(`{"a":%s,"b":%s}`, m(), m())
-	code, out, errOut := runString([]string{"-time", "50ms", "-iterations", "100"}, in)
-	var got struct {
-		Status      string
-		Cost, Bound int64
-		Permutation []int
-	}
+	return fmt.Sprintf(`{"a":%s,"b":%s}`, m(), m())
+}
+
+type result struct {
+	Status      string
+	Cost, Bound int64
+	Permutation []int
+}
+
+func solve(t *testing.T, in string, args ...string) result {
+	t.Helper()
+	code, out, errOut := runString(args, in)
+	var got result
 	if err := json.Unmarshal([]byte(out), &got); code != 0 || err != nil {
-		t.Fatalf("%d %q %v", code, errOut, err)
+		t.Fatalf("%v: %d %q %v", args, code, errOut, err)
 	}
+	return got
+}
+
+func TestStarts(t *testing.T) {
+	var in struct{ A, B [][]int64 }
+	if err := json.Unmarshal([]byte(random()), &in); err != nil {
+		t.Fatal(err)
+	}
+	search := func(seeds ...uint64) (ap.Permutation, int64) {
+		q, err := qap.New(in.A, in.B, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := q.Search(50, seeds...)
+		return p, q.Cost()
+	}
+	first, _ := search(3)
+	best, cost := search(3, 4, 5, 6, 7, 8)
+	if slices.Equal(first, best) {
+		t.Fatal("the first seed is the best, so this tests nothing")
+	}
+
+	args := []string{"-heuristic", "-iterations", "50", "-seed", "3"}
+	if got := solve(t, random(), args...); !slices.Equal(got.Permutation, first) {
+		t.Errorf("one start: %v, want %v", got.Permutation, first)
+	}
+	for _, workers := range []string{"0", "1", "3"} {
+		got := solve(t, random(), append(args, "-starts", "6", "-workers", workers)...)
+		if got.Cost != cost || !slices.Equal(got.Permutation, best) {
+			t.Errorf("%s workers: %+v, want %d %v", workers, got, cost, best)
+		}
+	}
+}
+
+func TestWorkers(t *testing.T) {
+	want := solve(t, line+"}")
+	for _, workers := range []string{"0", "1", "4"} {
+		got := solve(t, line+"}", "-workers", workers)
+		if got.Status != "optimal" || got.Cost != want.Cost || got.Bound != want.Bound {
+			t.Errorf("%s workers: %+v, want %+v", workers, got, want)
+		}
+	}
+
+	// The exact search keeps every worker until the time limit.
+	before := runtime.NumGoroutine()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runString([]string{"-workers", "5", "-time", "200ms", "-iterations", "0"}, random())
+	}()
+	most := 0
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		case <-time.After(time.Millisecond):
+			most = max(most, runtime.NumGoroutine()-before)
+		}
+	}
+	if most < 5 {
+		t.Errorf("at most %d goroutines for 5 workers", most)
+	}
+}
+
+func TestTimeLimit(t *testing.T) {
+	got := solve(t, random(), "-time", "50ms", "-iterations", "100")
 	if got.Status != "feasible" || got.Bound <= 0 || got.Bound >= got.Cost || len(got.Permutation) != 30 {
 		t.Errorf("%+v", got)
 	}
@@ -79,6 +158,9 @@ func TestInvalid(t *testing.T) {
 		{nil, `{"a":[[4000000000]],"b":[[4000000000]]}`, "too large"},
 		{[]string{"-iterations", "-1"}, line + "}", "-iterations"},
 		{[]string{"-time", "-1s"}, line + "}", "-time"},
+		{[]string{"-starts", "0"}, line + "}", "-starts"},
+		{[]string{"-starts", "9223372036854775807"}, line + "}", "-starts"},
+		{[]string{"-workers", "-1"}, line + "}", "-workers"},
 		{[]string{"-dual"}, line + "}", "-dual"},
 	} {
 		code, out, errOut := runString(tt.args, tt.in)

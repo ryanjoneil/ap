@@ -9,6 +9,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -39,6 +40,20 @@ func Unscale(x int64, scale float64) any {
 // value. A value of 0, the default, means no scaling.
 func ScaleFlag(fs *flag.FlagSet) *float64 {
 	return fs.Float64("scale", 0, "multiply costs by `s` and round them to integers, to accept non-integer costs (0, the default, means off)")
+}
+
+// WorkersFlag registers the -workers flag on fs and returns a pointer to its
+// value. The caller rejects a negative value with CheckWorkers.
+func WorkersFlag(fs *flag.FlagSet) *int {
+	return fs.Int("workers", 1, "solve with up to `n` threads at once (0 means one for every core)")
+}
+
+// CheckWorkers returns an error if n isn't a valid value for -workers.
+func CheckWorkers(n int) error {
+	if n < 0 {
+		return errors.New("-workers must not be negative")
+	}
+	return nil
 }
 
 // Parse parses args with fs. The caller creates fs with flag.ContinueOnError,

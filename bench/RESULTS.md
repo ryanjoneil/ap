@@ -131,3 +131,29 @@ gap is only known here because QAPLIB lists the best known cost.
 other work. The weak spots are `chr25a`, which `Assign` solves in 1.6 s, and the
 uniformly random `tai40a`, `tai60a` and `tai100a`. A better heuristic has to beat these
 numbers.
+
+## Workers (speedup over one worker)
+
+Date: 2026-12-12. Code: `v0.8` at b3d9456. Same machine and Go version as for QAPLIB,
+with 16 cores. Each run started only after other work had used less than 1.5 cores for
+20 seconds, and was repeated if other work used more than 2 cores for several seconds.
+The command is in [README.md](README.md#workers), but each case ran on its own, with
+`-count 1` and at low priority (`nice -n 10`).
+
+Each time is the median of two runs, or of three for one worker on `nug16b` and
+`tai17a`. A third round was planned, but the machine was needed for other work. The
+runs of a case were within 1% of each other for 1 to 2 workers, 2% for 4, 7% for 8 and
+5% for 16.
+
+| benchmark | 1 worker (s) | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| `qap` `Assign`, nug16b | 6.69 | 1.99 | 3.90 | 7.35 | 10.80 |
+| `qap` `Assign`, tai17a | 69.59 | 1.99 | 3.91 | 7.26 | 11.28 |
+| `qap` `Assign`, scr20 | 19.11 | 2.00 | 3.94 | 7.10 | 10.04 |
+| `qap` `Search`, tai40a, 8 seeds | 0.93 | 1.99 | 3.81 | 7.16 | 7.95 |
+| `qap` `Search`, tai100a, 8 seeds | 6.00 | 1.99 | 3.96 | 7.73 | 7.58 |
+| `klsap`, n = 1,000, k = 100 | 60.86 | 1.98 | 3.80 | 7.05 | 10.66 |
+
+The design asked for a speedup with 8 workers of at least 5 for `Assign`, 6 for
+`Search` and 4 for `klsap`, so all three stay. `Search` runs one search per seed, so
+with 8 seeds it can't use more than 8 workers.

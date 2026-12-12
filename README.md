@@ -267,7 +267,7 @@ Flags:
 best assignments in nondecreasing order of cost. If there are fewer than `k`
 assignments it lists them all, and if there are none the status is
 `"infeasible"` with an empty list. `-cycles` and `-matrix` apply to each
-assignment.
+assignment. `-workers n` solves with up to `n` threads, with the same output.
 
 ```bash
 echo '[[90,76,75,70],[35,85,55,65],[125,95,90,105],[45,110,95,115]]' | klsap -k 3
@@ -290,7 +290,8 @@ a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
 unless -scale s is given, which multiplies each cost by s and rounds it to an
 integer. Reported costs are divided by s. The flag -k is required.
 The output has a "status" of "optimal" or "infeasible", and a list of
-"assignments". If there are fewer than k assignments, all are listed.
+"assignments". If there are fewer than k assignments, all are listed. They are
+the same for any number of -workers.
 
 Usage:
 
@@ -315,6 +316,8 @@ Flags:
     	output matrix assignment form
   -scale s
     	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
+  -workers n
+    	solve with up to n threads at once (0 means one for every core) (default 1)
 ```
 
 ### `qap`
@@ -341,6 +344,13 @@ This problem is far harder than the others, and proving optimality is practical
 only for small ones, of size 15 or so. When the `-time` limit ends the proof, the
 status is `"feasible"`, and the optimal cost is between `"bound"` and `"cost"`.
 
+For larger problems, `-starts s` runs `s` tabu searches with different seeds and keeps
+the best solution. `-workers n` uses up to `n` threads for them and for the proof:
+
+```bash
+qap -starts 8 -workers 8 -time 1m < input.json
+```
+
 ```bash
 qap -h
 ```
@@ -360,6 +370,10 @@ It first looks for a good solution with a tabu search, then for a proof that it
 or a better one is optimal, which is practical only for small problems. The
 output has a "status" of "optimal", or "feasible" if the time limit ended the
 proof. No solution costs less than "bound".
+
+With several -workers, the tabu searches of -starts run in parallel, and so does
+the proof. The cost proven optimal is the same for any number of them, but the
+permutation may be a different optimal one each time.
 
 Usage:
 
@@ -385,8 +399,12 @@ Flags:
     	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
   -seed uint
     	random seed of the tabu search
+  -starts s
+    	run a tabu search for each of s seeds, from -seed up, and keep the best solution (default 1)
   -time duration
     	time limit for proving optimality, after the tabu search (0 means none) (default 10s)
+  -workers n
+    	solve with up to n threads at once (0 means one for every core) (default 1)
 ```
 
 ### Binary input
