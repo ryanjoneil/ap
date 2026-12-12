@@ -59,17 +59,20 @@ type dense[T ap.Integer] struct {
 
 	f    []int // f[i] = column assigned to row i, -1 if unassigned
 	fBar []int // fBar[j] = row assigned to column j, -1 if unassigned
-	p    []int // First column of row i not yet examined in phase 2
+	p    []int // First column of row i not yet examined in phase 2; then scratch space for path
 	c    []int // c[j] = row preceding column j in current alternating path
 	pi   []T   // pi[j] = min { a[i,j] - u[i] - v[j] | i in lr, i != fBar[j] }
+
+	uc []bool // Scratch space for path; nil until it first runs
 }
 
-// newDense copies the square, non-empty cost matrix costs into a dense kernel
-// and initializes it. It returns an error if a cost is the smallest value of
-// T, or if M doesn't fit below the largest value of T; see New. If
-// initializing would overflow T, newDense still succeeds, and assign returns
-// ap.ErrOverflow.
-func newDense[T ap.Integer](costs [][]T) (*dense[T], error) {
+// reset makes a the kernel for the square, non-empty cost matrix costs, which it
+// copies, and initializes it. It reuses a's memory where it can, and never
+// writes to cost rows shared with another kernel. It returns an error, without
+// changing a, if a cost is the smallest value of T, or if M doesn't fit below
+// the largest value of T; see New. If initializing would overflow T, reset still
+// succeeds, and assign returns ap.ErrOverflow.
+func (a *dense[T]) reset(costs [][]T) error {
 	n := len(costs)
 
 	minC, maxC := costs[0][0], costs[0][0]
@@ -83,52 +86,57 @@ func newDense[T ap.Integer](costs [][]T) (*dense[T], error) {
 	maxT := intmath.MaxOf[T]()
 	m, ok := bigM(n, minC, maxC)
 	if !ok || m == maxT || minC == intmath.MinOf[T]() {
-		return nil, fmt.Errorf(
+		return fmt.Errorf(
 			"lsap: cost range [%d, %d] is too wide for %T with n = %d",
 			minC, maxC, minC, n,
 		)
 	}
 
-	a := make([][]T, n)
-	owned := make([]atomic.Bool, n)
+	a.m, a.maxT, a.n = m, maxT, n
+	a.a0 = max(abs(minC), abs(maxC))
+	a.removed, a.overflow, a.conflict = false, false, false
+	a.b = a.margin() // Depends on a0, maxT, removed and m.
+	_, a.sumFits = intmath.MulInt(a.a0, n)
+	a.fixCol, a.fixRow = nil, nil
+	a.z = 0
+
+	a.resizeRows(n)
 	for i, row := range costs {
-		a[i] = append([]T(nil), row...)
-		owned[i].Store(true)
+		if a.owned[i].Load() {
+			a.a[i] = append(a.a[i][:0], row...)
+		} else {
+			a.a[i] = append([]T(nil), row...)
+			a.owned[i].Store(true)
+		}
 	}
 
-	f := make([]int, n)
-	fBar := make([]int, n)
-	p := make([]int, n)
-	c := make([]int, n)
-	pi := make([]T, n)
-
-	for i := 0; i < n; i++ {
-		f[i] = -1
-		fBar[i] = -1
-		p[i] = -1
-		c[i] = -1
-		pi[i] = -1
+	a.u, a.v, a.pi = resize(a.u, n), resize(a.v, n), resize(a.pi, n)
+	a.f, a.fBar, a.p, a.c = resize(a.f, n), resize(a.fBar, n), resize(a.p, n), resize(a.c, n)
+	for i := range n {
+		a.u[i], a.v[i], a.pi[i] = 0, 0, -1
+		a.f[i], a.fBar[i], a.p[i], a.c[i] = -1, -1, -1, -1
 	}
+	a.initialize()
+	return nil
+}
 
-	d := &dense[T]{
-		m:     m,
-		maxT:  maxT,
-		n:     n,
-		a0:    max(abs(minC), abs(maxC)),
-		a:     a,
-		owned: owned,
-		u:     make([]T, n),
-		v:     make([]T, n),
-		f:     f,
-		fBar:  fBar,
-		p:     p,
-		c:     c,
-		pi:    pi,
+// resizeRows sets the length of a.a and a.owned to n. Rows past the old length
+// may hold memory from an earlier, larger problem, for which owned is still
+// right.
+func (a *dense[T]) resizeRows(n int) {
+	if n <= cap(a.a) && n <= cap(a.owned) {
+		a.a, a.owned = a.a[:n], a.owned[:n]
+		return
 	}
-	d.b = d.margin()
-	_, d.sumFits = intmath.MulInt(d.a0, n)
-	d.initialize()
-	return d, nil
+	a.a, a.owned = make([][]T, n), make([]atomic.Bool, n)
+}
+
+// resize returns a slice of length n with any contents, reusing s if it can.
+func resize[E any](s []E, n int) []E {
+	if n <= cap(s) {
+		return s[:n]
+	}
+	return make([]E, n)
 }
 
 // abs returns |x|. x must not be the smallest value of T.

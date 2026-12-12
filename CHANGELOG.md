@@ -1,5 +1,15 @@
 # ap: Change Log
 
+## v0.8.0 (unreleased)
+
+New:
+
+* #59: `lsap`'s `Reset` replaces a solver's problem, reusing its memory.
+
+Changed:
+
+* #59: `qap`'s `Assign` allocates far less memory. Its results are the same.
+
 ## v0.7.0
 
 New:

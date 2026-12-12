@@ -34,13 +34,18 @@ type search[T ap.Integer] struct {
 
 	// Set by relax.
 	rows, cols   []int // Unplaced facilities and free locations, in order.
-	lsap         *lsap.LSAP[T]
+	lsap         lsap.LSAP[T]
 	relaxed      ap.Permutation
 	sortedA      []T
 	sortedB      []T
 	costs        [][]T
 	candidate    ap.Permutation
 	costsBacking []T
+
+	// Used by branch.
+	count    []int
+	total    []float64
+	children []child[T] // Those of every node on the current path.
 }
 
 // child is the placement of facility i at location j. rc is its reduced cost,
@@ -63,6 +68,8 @@ func newSearch[T ap.Integer](q *QAP[T]) *search[T] {
 		costs:        make([][]T, n),
 		costsBacking: make([]T, n*n),
 		candidate:    make(ap.Permutation, n),
+		count:        make([]int, 2*n),
+		total:        make([]float64, 2*n),
 	}
 	for i := range n {
 		s.phi[i], s.inv[i] = -1, -1
@@ -116,7 +123,9 @@ func (s *search[T]) node(ctx context.Context, bound T) error {
 		return nil
 	}
 	bound = max(bound, z)
+	start := len(s.children)
 	children := s.branch(q.cost - q.step - z)
+	defer func() { s.children = s.children[:start] }()
 	for x, c := range children {
 		// The cost may have improved since the branching.
 		if c.rc > q.cost-q.step-z {
@@ -172,10 +181,10 @@ func (s *search[T]) relax() error {
 		s.costs[r] = row
 	}
 
-	var err error
-	if s.lsap, err = lsap.New(s.costs[:m]); err != nil {
+	if err := s.lsap.Reset(s.costs[:m]); err != nil {
 		return err
 	}
+	var err error
 	s.relaxed, err = s.lsap.Assign()
 	return err
 }
@@ -199,10 +208,14 @@ func gather[T ap.Integer](out, m []T, order, rows, placed []int) []T {
 // costs within gap, then the largest total reduced cost, where a child out of
 // the search counts as gap + 1. This choice is ours; the book (§8.1.2) says only
 // that it usually depends on the reduced costs.
+//
+// It appends the children to s.children, which the caller must cut back when
+// it's done with them.
 func (s *search[T]) branch(gap T) []child[T] {
 	m := len(s.rows)
-	count := make([]int, 2*m) // Rows, then columns.
-	total := make([]float64, 2*m)
+	count, total := s.count[:2*m], s.total[:2*m] // Rows, then columns.
+	clear(count)
+	clear(total)
 	for r := range m {
 		for c := range m {
 			rc, _ := s.lsap.ReducedCost(r, c)
@@ -223,16 +236,17 @@ func (s *search[T]) branch(gap T) []child[T] {
 		}
 	}
 
-	out := make([]child[T], 0, count[line])
+	start := len(s.children)
 	for x := range m {
 		r, c := line, x
 		if line >= m {
 			r, c = x, line-m
 		}
 		if rc, _ := s.lsap.ReducedCost(r, c); rc <= gap {
-			out = append(out, child[T]{s.rows[r], s.cols[c], rc})
+			s.children = append(s.children, child[T]{s.rows[r], s.cols[c], rc})
 		}
 	}
+	out := s.children[start:]
 	slices.SortStableFunc(out, func(x, y child[T]) int { return cmp.Compare(x.rc, y.rc) })
 	return out
 }
