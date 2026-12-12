@@ -1,6 +1,6 @@
 # Concurrency: design
 
-Issue #61. Milestone v0.8. Status: **proposed**, waiting for the owner.
+Issue #61. Milestone v0.8. Status: approved by the owner on 2026-12-12.
 
 ## Why
 
@@ -169,12 +169,11 @@ which suits several workers, but its memory is counted per worker.
 
 Handing over subtrees to idle workers is our choice, not from a source we checked.
 
-## For the owner to decide
+## Decided by the owner (2026-12-12)
 
-1. One worker by default, set with `SetWorkers`?
-2. `Search` takes several seeds?
-3. Is it fine that `Assign` with several workers may return a different, equally
-   good permutation?
+1. One worker by default, set with `SetWorkers`.
+2. `Search` takes several seeds.
+3. `Assign` with several workers may return a different, equally good permutation.
 
 ## Left to the builder
 
