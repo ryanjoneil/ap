@@ -509,6 +509,11 @@ for {
 // [2 3 1 0] 280
 ```
 
+## Python
+
+The [`apsolve`](python/README.md) package in `python/` runs these solvers from
+Python.
+
 ## Benchmarks
 
 Every solver has Go benchmarks, run with `go test -bench .`. The large ones

@@ -14,6 +14,8 @@ JSON-in/JSON-out CLI under `cmd/`. The design and roadmap are in
 ## Rules
 
 - Standard library only. Don't add `require` lines to `go.mod`.
+- Go only, except `python/`, a thin Python package that runs the CLIs. Solver
+  code never goes there.
 - Library costs are integers (generic over `ap.Integer`). Only the CLIs
   accept non-integer input, through `-scale`.
 - Name each package and binary by a lowercase acronym for its problem (the
@@ -43,6 +45,14 @@ gofmt -l .        # must print nothing
 go vet ./...
 go test -race ./...
 GOTOOLCHAIN=go1.27.4 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+```
+
+For changes to `python/` or the CLIs, also run, in `python/`:
+
+```
+uv sync --reinstall
+uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run pytest
 ```
 
 ## Releases
