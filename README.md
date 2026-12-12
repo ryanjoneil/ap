@@ -515,6 +515,9 @@ p, err = c.Assign()
 fmt.Println(p, c.Cost(), err) // [0 2 1] 13 <nil>
 ```
 
+To solve many small dense problems, call `Reset` with each cost matrix instead of
+creating a new solver. It reuses the solver's memory.
+
 ### `ap/mcm`: maximum cardinality matching solver
 
 Package `ap/mcm` finds a maximum cardinality matching in a bipartite graph,

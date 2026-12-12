@@ -33,9 +33,12 @@ func (a *dense[T]) solve() {
 // dual update skips required columns, so it leaves their v[j] and pi[j]
 // alone.
 func (a *dense[T]) path(i int) int {
-	lr := []int{i}          // Vector of labelled rows
-	uc := make([]bool, a.n) // uc[j] = true if column j is unlabelled
-	fixed := a.fixRow       // fixed[j] ≥ 0 if column j is required; nil if none is
+	// Vector of labelled rows. It has at most n entries, so it fits in p, which
+	// nothing needs after initialize.
+	lr := append(a.p[:0], i)
+	a.uc = resize(a.uc, a.n)
+	uc := a.uc        // uc[j] = true if column j is unlabelled
+	fixed := a.fixRow // fixed[j] ≥ 0 if column j is required; nil if none is
 
 	for j := 0; j < a.n; j++ {
 		uc[j] = true
