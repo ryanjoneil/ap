@@ -37,7 +37,7 @@ algorithms or chapter structure.
 
 - Reproducing the book's taxonomy or implementing every algorithm in it.
 - Floating-point costs in the libraries (see Constraints).
-- Parallel or GPU solvers for now.
+- GPU solvers for now. Solving in parallel is planned for v0.8.
 - Third-party dependencies, in the libraries or the binaries.
 
 ## Anti-goals (failure even if it technically works)
@@ -81,6 +81,7 @@ Each milestone is a GitHub milestone and a release.
 | **v0.5** | `ap`/`lsap` API cleanup; sparse `lsap`; shared internal plumbing and CLI conventions; `mcm` (bipartite matching); `lbap` (bottleneck assignment, closes #2); benchmark instance generators. |
 | v0.6 | `klsap`: k-best assignments (Murty's ranking), built on incremental `lsap`; `Fix` replaces `Remove` in `lsap`, `lbap` and `mcm` (#38). |
 | v0.7 | Quadratic assignment (QAP): a tabu search for large instances, plus an exact branch-and-bound with the Gilmore–Lawler bound for small instances (n up to about 15, and more when the structure helps). Benchmarked against QAPLIB's best-known solutions. |
+| v0.8 | Faster `qap`: reused memory, and a stronger bound if benchmarks show it earns its place. Concurrency for solvers where it makes sense. |
 | Later, as wanted | Rectangular and k-cardinality LSAP; a one-shot LSAP algorithm if benchmarks call for it; balanced and lexicographic bottleneck assignment; semi-assignment; axial 3-index assignment. |
 
 Only v0.5 is designed in detail below. Each later milestone gets its own
