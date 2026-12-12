@@ -43,7 +43,11 @@ standard output. A top-level array is dense input, and a top-level object is
 sparse input. The output always has a `"status"` of `"optimal"` or
 `"infeasible"`, and both exit 0. Invalid input or a bad flag writes
 `<binary>: <message>` to standard error, writes nothing to standard output and
-exits 1.
+exits 1. `lsap` and `klsap` do the same but exit 3 if solving would overflow
+64-bit integers.
+
+Programs can send a [binary format](#binary-input) instead of JSON, which is
+much faster for large dense problems.
 
 ### `lsap`
 
@@ -310,6 +314,24 @@ Flags:
   -scale s
     	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
 ```
+
+### Binary input
+
+Every binary also reads a binary format, recognized by its first byte. Output is
+still JSON. All values are little-endian.
+
+| bytes | field |
+|---|---|
+| 0-3 | `0x00 'A' 'P' 'B'` |
+| 4-5 | version, `uint16`: 1 |
+| 6-7 | kind, `uint16`: 1 dense costs, 2 sparse costs, 3 dense graph, 4 sparse graph |
+| 8-31 | rows, columns and edges, `uint64` each; edges is 0 for a dense problem |
+| 32- | the problem |
+
+A dense problem is its entries row by row: `int64` costs, or one byte, 0 or 1,
+per entry of a graph. A sparse problem is every edge's row, then every edge's
+column, then, for costs, every edge's cost, all `int64`. `mcm` reads graphs and
+the others read costs. Costs are integers, so `-scale` isn't allowed.
 
 ## Quick Start: Packages
 

@@ -2,7 +2,7 @@
 
 Issue #45. Milestone v0.7.
 
-Status: step 1 is implemented. Steps 2 and 3 are proposals.
+Status: steps 1 and 2 are implemented. Step 3 is a proposal.
 
 ## Why
 
@@ -15,7 +15,7 @@ The package lives in `python/`, which is the one exception to the repo being Go
 only (#39). It's named `apsolve`, by convention imported `as ap`: `ap` is taken on
 PyPI, and PyPI treats `ap.py` and `ap-py` as the taken `appy`.
 
-## Step 1: JSON over a subprocess (done)
+## Step 1: one subprocess per call (done, #45)
 
 - One function per problem. Inputs are arrays, `Edges` or SciPy sparse
   matrices; results are small frozen dataclasses holding NumPy arrays.
@@ -26,33 +26,27 @@ PyPI, and PyPI treats `ap.py` and `ap-py` as the taken `appy`.
   would have to carry the Go module.
 - `fix`/re-solve isn't offered: solver state ends with the process.
 
-Known weakness: overflow is recognized by matching the binary's error text.
+## Step 2: a binary input format (done, #47)
 
-## Step 2: a binary format (proposed)
+With JSON, one quick run of dense uniform `lsap` from Python took about 0.2 s at
+n = 1,000 and 6.6 s at n = 5,000. With binary input it took 0.05 s and 2.0 s,
+which is close to solving in Go. The machine was loaded, so these show scale only.
 
-On dense uniform `lsap`, JSON makes a call from Python about 2x slower than the
-solve alone at n = 5,000 and about 5x at n = 1,000. Raw integers avoid most of
-that.
+The main README documents the format, and `internal/cli/binary.go` reads it.
 
-Input, all little-endian, 8-byte aligned so that arrays can be written as they
-are:
-
-| bytes | field |
-|---|---|
-| 0-3 | magic: `0x00 'A' 'P' 'B'`, which can't begin a JSON value |
-| 4-5 | version, `u16` = 1 |
-| 6-7 | kind, `u16`: 1 dense costs, 2 sparse costs, 3 dense graph, 4 sparse graph |
-| 8-31 | rows, columns, edges, each `u64` (edges is 0 for dense) |
-| 32- | dense: rows x columns `i64` costs (`u8` for a graph), by row. Sparse: all u, then all v, then all costs, each `i64` (no costs for a graph) |
-
-- The binary detects the format from the first byte, so there's no new flag.
-- Costs are already scaled integers, and `-scale` is rejected with this format.
-  Python then scales and unscales, rounding halves away from zero as Go does.
-- Output stays JSON. It's O(n), except for reduced costs, which Python can
-  compute from the costs and dual prices.
-- Declared sizes aren't trusted: the binary reads in chunks rather than
-  allocating what the header asks for.
-- Errors need a machine-readable code, for example exit code 3 for overflow.
+- The binaries detect it from the first byte, which can't begin a JSON value, so
+  there's no new flag. JSON input is unchanged.
+- Sparse problems are stored by column (all rows, all columns, all costs), so
+  that NumPy arrays can be written as they are.
+- Costs are integers and `-scale` is rejected. `apsolve` scales and unscales
+  itself, rounding halves away from zero as Go does. A test compares it with the
+  CLI's `-scale`.
+- Output stays JSON. It's O(n) because `apsolve` computes reduced costs from the
+  costs and dual prices instead of asking for them.
+- The header's sizes aren't trusted: arrays are read in chunks, so a false size
+  runs out of input instead of allocating memory.
+- Overflow has its own exit code, 3, so callers needn't match error text. It
+  isn't 2 because a Go panic exits with that.
 
 ## Step 3: a long-running process (only if needed)
 
