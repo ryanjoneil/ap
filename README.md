@@ -650,6 +650,8 @@ For larger problems, `Search` looks for a good solution with a tabu search. It
 takes a number of iterations and any number of random seeds, and proves nothing.
 It runs a search for each seed and keeps the best solution, also across calls.
 `SetWorkers` lets it run several at once, which doesn't change the result.
+`Assign` uses the same workers to search different parts of its tree. It proves
+the same cost, but may return a different optimal permutation each time.
 
 ```go
 q.SetWorkers(4)

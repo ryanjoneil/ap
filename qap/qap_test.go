@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ryanjoneil/ap"
@@ -74,16 +76,27 @@ func checkPermutation(t *testing.T, name string, p ap.Permutation, n int) {
 	}
 }
 
-// coldAndWarm runs f twice: with Assign's tabu search, and without it, so that it
-// can't hide mistakes in the exact search by finding the optimum first.
-func coldAndWarm(t *testing.T, f func(t *testing.T, searched bool)) {
-	t.Run("warm", func(t *testing.T) { f(t, false) })
-	t.Run("cold", func(t *testing.T) { f(t, true) })
+// eachWay runs f with every kind of Assign: with its tabu search, and without it,
+// so that it can't hide mistakes in the exact search by finding the optimum first;
+// and with one worker and several. f must call setUp on its solvers.
+func eachWay(t *testing.T, f func(t *testing.T, setUp func(q *QAP[int64]))) {
+	for _, workers := range []int{1, 2, 5} {
+		for _, searched := range []bool{false, true} {
+			t.Run(fmt.Sprintf("workers=%d/searched=%v", workers, searched), func(t *testing.T) {
+				before := runtime.NumGoroutine()
+				f(t, func(q *QAP[int64]) {
+					q.searched = searched
+					q.SetWorkers(workers)
+				})
+				checkGoroutines(t, before)
+			})
+		}
+	}
 }
 
-func TestAssign(t *testing.T) { coldAndWarm(t, testAssign) }
+func TestAssign(t *testing.T) { eachWay(t, testAssign) }
 
-func testAssign(t *testing.T, searched bool) {
+func testAssign(t *testing.T, setUp func(*QAP[int64])) {
 	for _, in := range instances(1, 2, 3, 4, 6) {
 		n := len(in.a)
 		want, _ := bruteforce.MinQAP(in.a, in.b, in.c, anywhere(n))
@@ -91,7 +104,7 @@ func testAssign(t *testing.T, searched bool) {
 		if err != nil {
 			t.Fatalf("%s: %v", in.name, err)
 		}
-		q.searched = searched
+		setUp(q)
 		p, err := q.Assign(context.Background())
 		if err != nil {
 			t.Fatalf("%s: %v", in.name, err)
@@ -176,19 +189,25 @@ var errStop = errors.New("stop")
 // stopAfter is a context that ends after its Err has been checked n times.
 type stopAfter struct {
 	context.Context
-	n int
+	n atomic.Int64
+}
+
+func newStopAfter(n int) *stopAfter {
+	c := &stopAfter{Context: context.Background()}
+	c.n.Store(int64(n))
+	return c
 }
 
 func (c *stopAfter) Err() error {
-	if c.n--; c.n < 0 {
+	if c.n.Add(-1) < 0 {
 		return errStop
 	}
 	return nil
 }
 
-func TestAssignStopped(t *testing.T) { coldAndWarm(t, testAssignStopped) }
+func TestAssignStopped(t *testing.T) { eachWay(t, testAssignStopped) }
 
-func testAssignStopped(t *testing.T, searched bool) {
+func testAssignStopped(t *testing.T, setUp func(*QAP[int64])) {
 	for _, in := range instances(1, 5, 7) {
 		n := len(in.a)
 		want, _ := bruteforce.MinQAP(in.a, in.b, in.c, anywhere(n))
@@ -196,7 +215,7 @@ func testAssignStopped(t *testing.T, searched bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		q.searched = searched
+		setUp(q)
 		check := func(when string) {
 			t.Helper()
 			if q.Bound() > want || q.Cost() < want || q.Optimal() != (q.Bound() == q.Cost()) {
@@ -207,7 +226,7 @@ func testAssignStopped(t *testing.T, searched bool) {
 		check("before solving")
 		for k := 0; !q.Optimal(); k = 2*k + 1 {
 			bound, cost := q.Bound(), q.Cost()
-			p, err := q.Assign(&stopAfter{context.Background(), k})
+			p, err := q.Assign(newStopAfter(k))
 			checkPermutation(t, in.name, p, n)
 			check(fmt.Sprintf("after %d checks", k))
 			if err != nil && err != errStop || err == nil && !q.Optimal() {
@@ -221,7 +240,7 @@ func testAssignStopped(t *testing.T, searched bool) {
 			}
 		}
 		// Once solved, the answer needs no more work.
-		if _, err := q.Assign(&stopAfter{context.Background(), 0}); err != nil {
+		if _, err := q.Assign(newStopAfter(0)); err != nil {
 			t.Errorf("%s: Assign on a solved problem: %v", in.name, err)
 		}
 	}
@@ -300,6 +319,7 @@ func narrow[T ap.Integer](t *testing.T, hi, hiC int64) {
 			continue
 		}
 		q.searched = rng.IntN(2) == 0
+		q.SetWorkers(1 + rng.IntN(3))
 		_, err = q.Assign(context.Background())
 		if errors.Is(err, ap.ErrOverflow) {
 			continue
@@ -344,7 +364,7 @@ func TestCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.Assign(&stopAfter{context.Background(), 1}); err != errStop {
+	if _, err := q.Assign(newStopAfter(1)); err != errStop {
 		t.Fatalf("got %v; want the solve to stop", err)
 	}
 	cost, bound := q.Cost(), q.Bound()

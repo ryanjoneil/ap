@@ -17,7 +17,7 @@ import (
 // the optimal cost. Both only ever improve.
 //
 // A QAP is not safe for concurrent use. Give each goroutine its own Copy, or let
-// Search use several goroutines itself; see SetWorkers.
+// Assign and Search use several goroutines themselves; see SetWorkers.
 type QAP[T ap.Integer] struct {
 	n       int
 	a, b, c []T // Row by row; never modified, so copies share them.
@@ -104,9 +104,8 @@ func (q *QAP[T]) Assign(ctx context.Context) (ap.Permutation, error) {
 		q.search(ctx, 100*q.n, 0)
 	}
 	if !q.Optimal() {
-		s := newSearch(q)
-		err := s.run(ctx)
-		q.bound = max(q.bound, min(s.open, q.cost))
+		open, err := newPool(q).run(ctx)
+		q.bound = max(q.bound, min(open, q.cost))
 		if errors.Is(err, ap.ErrOverflow) {
 			return nil, err
 		}
