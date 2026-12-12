@@ -8,20 +8,21 @@ import (
 	"github.com/ryanjoneil/ap"
 )
 
-// Search looks for a good permutation with a tabu search of the given number of
-// iterations, each of which takes O(n²) time, and returns the best permutation
-// found so far by any call to Search or Assign. It proves nothing, so it leaves
-// Bound as it is.
+// Search looks for a good permutation with one tabu search per seed, and returns
+// the best permutation found so far by any call to Search or Assign. Each search
+// runs for the given number of iterations, which take O(n²) time each. Search
+// proves nothing, so it leaves Bound as it is.
 //
-// Each call starts from a random permutation drawn from seed, so calls with
-// different seeds explore differently, and the same calls give the same results.
-// Search stops early if the best permutation is already proven optimal.
-func (q *QAP[T]) Search(iterations int, seed uint64) ap.Permutation {
-	q.search(context.Background(), iterations, seed)
+// Each search starts from a random permutation drawn from its seed, so different
+// seeds explore differently. They run in parallel if SetWorkers allows it. The
+// same calls give the same results, for any number of workers. Search stops early
+// if the best permutation is proven optimal.
+func (q *QAP[T]) Search(iterations int, seeds ...uint64) ap.Permutation {
+	q.searchAll(context.Background(), iterations, seeds)
 	return slices.Clone(q.best)
 }
 
-// search is Search, stopping early if ctx ends.
+// search runs one tabu search, stopping early if ctx ends.
 func (q *QAP[T]) search(ctx context.Context, iterations int, seed uint64) {
 	if iterations <= 0 {
 		return

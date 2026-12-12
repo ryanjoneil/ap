@@ -5,6 +5,8 @@
 New:
 
 * #59: `lsap`'s `Reset` replaces a solver's problem, reusing its memory.
+* #64: `qap`'s `Search` takes several seeds and runs a search for each. They run in
+  parallel after a call to `SetWorkers`, with the same results.
 
 Changed:
 

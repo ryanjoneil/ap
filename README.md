@@ -647,11 +647,13 @@ fmt.Println(p, q.Cost(), q.Optimal()) // [0 1 2 3] 36 true
 ```
 
 For larger problems, `Search` looks for a good solution with a tabu search. It
-takes a number of iterations and a random seed, and proves nothing. It can be
-called repeatedly with different seeds, and keeps the best solution.
+takes a number of iterations and any number of random seeds, and proves nothing.
+It runs a search for each seed and keeps the best solution, also across calls.
+`SetWorkers` lets it run several at once, which doesn't change the result.
 
 ```go
-p = q.Search(100_000, 1)
+q.SetWorkers(4)
+p = q.Search(100_000, 1, 2, 3, 4)
 fmt.Println(p, q.Cost())
 ```
 
