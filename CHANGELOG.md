@@ -1,6 +1,6 @@
 # ap: Change Log
 
-## v0.6.0 (unreleased)
+## v0.6.0
 
 New:
 
@@ -16,6 +16,8 @@ Changed:
   with `BenchmarkLarge`), and `bench/RESULTS.md` records Go benchmark results.
 * #38: Breaking: `Remove` is replaced by `Fix(u, v, value)` in `lsap`, `lbap`
   and `mcm`, which can also require an edge. `mcm.Match` returns an error.
+  To migrate, change `Remove(u, v)` to `Fix(u, v, false)`, and check the error
+  from `Match`, which is `ap.ErrInfeasible` only when fixes conflict.
 * #34: `lsap` detects overflow while solving instead of ruling it out up
   front. `lsap.New` now rejects only a cost equal to `T`'s minimum, or an
   M = n·(maxC − minC) + maxC + 1 that overflows or equals `T`'s maximum. For
@@ -23,10 +25,10 @@ Changed:
   (v0.5 accepted [0, 535]). `lsap.NewSparse` rejects only costs equal to `T`'s
   minimum or maximum. `Assign` returns `ap.ErrOverflow` when the solve would
   overflow `T`. That happens most often for costs above about a third (dense)
-  or a fifth (sparse) of `T`'s largest value, or once removed edges bring M
-  into the dense costs, but the dual prices can exceed the costs, so it can
-  happen for smaller costs too. The `lsap` CLI reports it as "use a smaller
-  -scale or smaller costs".
+  or a fifth (sparse) of `T`'s largest value, or once forbidden edges bring
+  M into the dense costs, but the dual prices can exceed the costs, so it can
+  happen for smaller costs too. The `lsap` CLI reports it as
+  "use a smaller -scale or smaller costs".
 
 ## v0.5.0
 

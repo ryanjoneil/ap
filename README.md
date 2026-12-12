@@ -320,7 +320,7 @@ Examples are available in the [package docs][docs].
 Package `ap` provides the types shared by the solvers: `Permutation`, `Cycles`
 and `Matrix` representations of an assignment; `Edge` and `Pair` for sparse
 input; `DualPrices`; the `Integer` constraint that costs are generic over; and
-`ErrInfeasible`.
+the errors `ErrInfeasible` and `ErrOverflow`.
 
 ```bash
 go get github.com/ryanjoneil/ap
@@ -369,6 +369,9 @@ if err != nil {
 }
 fmt.Println(p, a.Cost()) // [1 2 0] 49
 ```
+
+`Assign` returns `ap.ErrOverflow` if solving would overflow the cost type. Use
+a wider type, such as `int64`, or smaller costs.
 
 Both variants report dual prices and reduced costs, and both are incremental:
 `Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
