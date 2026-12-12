@@ -9,6 +9,8 @@ New:
   parallel after a call to `SetWorkers`, with the same results.
 * #66: `qap`'s `Assign` also uses the goroutines that `SetWorkers` allows. With
   more than one, it may return a different optimal permutation each time.
+* #69: `klsap` gets `SetWorkers` too, to solve subproblems in parallel. The ranking
+  is the same for any number of workers.
 
 Changed:
 

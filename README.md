@@ -612,6 +612,9 @@ for {
 // [2 3 1 0] 280
 ```
 
+`SetWorkers` lets `Next` solve several subproblems at once, which doesn't change the
+ranking.
+
 ### `ap/qap`: quadratic assignment problem solver
 
 Package `ap/qap` solves the quadratic assignment problem (QAP), where the cost
