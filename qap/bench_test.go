@@ -55,3 +55,22 @@ func grid(rows int) instances.Class {
 		return int64(abs(i%rows-j%rows) + abs(i/rows-j/rows))
 	}
 }
+
+// BenchmarkSearch runs 1,000 iterations of the tabu search, and the O(n³) start
+// that precedes them.
+func BenchmarkSearch(b *testing.B) {
+	for _, n := range []int{25, 100} {
+		rng := rand.New(rand.NewPCG(1, 0))
+		x := instances.Dense(n, instances.Uniform(rng, 99))
+		y := instances.Dense(n, instances.Uniform(rng, 99))
+		b.Run(fmt.Sprintf("uniform/n=%d", n), func(b *testing.B) {
+			q, err := qap.New(x, y, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for b.Loop() {
+				q.Search(1000, 1)
+			}
+		})
+	}
+}
