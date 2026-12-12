@@ -19,6 +19,8 @@ import (
 const (
 	// StatusOptimal means an optimal assignment was found.
 	StatusOptimal = "optimal"
+	// StatusFeasible means an assignment was found, but not proven optimal.
+	StatusFeasible = "feasible"
 	// StatusInfeasible means no feasible assignment exists.
 	StatusInfeasible = "infeasible"
 )

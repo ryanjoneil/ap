@@ -21,7 +21,7 @@ PyPI, and PyPI treats `ap.py` and `ap-py` as the taken `appy`.
   matrices; results are small frozen dataclasses holding NumPy arrays.
 - Each call runs one binary once. Input errors are found in Python where that's
   cheap, and the binary's own message is used otherwise.
-- Wheels contain the four binaries, built without cgo by `hatch_build.py` from
+- Wheels contain the binaries, built without cgo by `hatch_build.py` from
   the Go code in the same checkout. There's no source distribution, since it
   would have to carry the Go module.
 - `fix`/re-solve isn't offered: solver state ends with the process.

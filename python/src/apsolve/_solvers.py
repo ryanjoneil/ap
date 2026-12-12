@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from ._errors import InfeasibleError, InvalidProblemError
-from ._problem import CostProblem, Costs, encode_graph, to_costs
+from ._problem import CostProblem, Costs, encode_graph, encode_qap, to_costs
 from ._run import run
 
 
@@ -40,6 +40,19 @@ class LSAPResult(Assignment):
     u: NDArray[Any] | None = None
     v: NDArray[Any] | None = None
     reduced_costs: NDArray[Any] | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class QAPResult(Assignment):
+    """The best solution found to a quadratic assignment problem.
+
+    Attributes:
+        bound: A proven lower bound on the cost of every solution.
+        optimal: Whether this solution is proven optimal.
+    """
+
+    bound: int | float
+    optimal: bool
 
 
 @dataclass(frozen=True, eq=False)
@@ -128,6 +141,74 @@ def mcm(graph: Costs) -> Matching:
     return Matching(out["size"], out["perfect"], _ints(out["matching"]))
 
 
+def qap(
+    a: ArrayLike,
+    b: ArrayLike,
+    c: ArrayLike | None = None,
+    *,
+    iterations: int = 10_000,
+    seed: int = 0,
+    heuristic: bool = False,
+    time_limit: float | None = 10.0,
+    scale: float | None = None,
+) -> QAPResult:
+    """Find a permutation p that minimizes a quadratic cost.
+
+    The cost is the sum of `a[i, k] * b[p[i], p[k]]` over all i and k, plus the sum
+    of `c[i, p[i]]` over all i. For example, a may hold the flows between
+    facilities, b the distances between locations, and c the cost of placing each
+    facility at each location.
+
+    A tabu search looks for a good solution, then an exact search tries to prove
+    that it or a better one is optimal. That is practical only for small problems,
+    of size 15 or so. If time runs out, the best solution found is returned.
+
+    Args:
+        a: A square matrix.
+        b: A matrix of the same size.
+        c: A matrix of the same size, or None for no linear costs.
+        iterations: Iterations of the tabu search.
+        seed: Random seed of the tabu search, at least 0.
+        heuristic: Run only the tabu search.
+        time_limit: Seconds to spend on the exact search, after the tabu search.
+            None means no limit, which can take years.
+        scale: Multiply a and b by this, and c by its square, and round them to
+            integers, to accept fractional values. Results are scaled back.
+
+    Raises:
+        InvalidProblemError: The input is malformed, or its costs are too large.
+        CostOverflowError: Solving would overflow 64-bit integers.
+    """
+    iterations, seed = operator.index(iterations), operator.index(seed)
+    if iterations < 0:
+        raise InvalidProblemError(f"iterations must not be negative: {iterations}")
+    if not 0 <= seed < 2**64:
+        raise InvalidProblemError(f"seed must be an unsigned 64-bit integer: {seed}")
+    if time_limit is not None and not (math.isfinite(time_limit) and time_limit > 0):
+        raise InvalidProblemError(
+            f"time_limit must be positive and finite, or None, not {time_limit}"
+        )
+    _check_scale(scale)
+    square = None if scale is None else scale * scale
+    _check_scale(square)
+
+    # The binary takes 0 to mean no limit, and less than 2**63 nanoseconds.
+    ns = 0 if time_limit is None else max(round(min(time_limit, 9e9) * 1e9), 1)
+    args = [f"-iterations={iterations}", f"-seed={seed}", f"-time={ns}ns"]
+    out = run("qap", encode_qap(a, b, c, scale), *args, *["-heuristic"] * heuristic)
+    return QAPResult(
+        _unscale(out["cost"], square),
+        _ints(out["permutation"]),
+        _unscale(out["bound"], square),
+        out["status"] == "optimal",
+    )
+
+
+def _check_scale(scale: float | None) -> None:
+    if scale is not None and not (math.isfinite(scale) and scale > 0):
+        raise InvalidProblemError(f"scale must be positive and finite, not {scale}")
+
+
 def _solve(
     solver: str,
     costs: Costs,
@@ -135,8 +216,7 @@ def _solve(
     *args: str,
     infeasible_ok: bool = False,
 ) -> tuple[CostProblem, dict[str, Any]]:
-    if scale is not None and not (math.isfinite(scale) and scale > 0):
-        raise InvalidProblemError(f"scale must be positive and finite, not {scale}")
+    _check_scale(scale)
     problem = to_costs(costs, scale)
     out = run(solver, problem.encode(), *args)
     if out["status"] == "infeasible" and not infeasible_ok:

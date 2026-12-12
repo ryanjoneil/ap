@@ -211,3 +211,38 @@ func TestWrite(t *testing.T) {
 		t.Errorf("%v %q", err, b.String())
 	}
 }
+
+func TestReadQAP(t *testing.T) {
+	got, err := ReadQAP(strings.NewReader(`{"a":[[1,2.0],[3,4]],"b":[[5,6],[7,8]]}`), 0)
+	want := QAP{A: [][]int64{{1, 2}, {3, 4}}, B: [][]int64{{5, 6}, {7, 8}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+	got, err = ReadQAP(strings.NewReader(`{"a":[[1.5]],"b":[[0.25]],"c":[[0.11]]}`), 10)
+	want = QAP{A: [][]int64{{15}}, B: [][]int64{{3}}, C: [][]int64{{11}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("scaled: got %v, %v; want %v", got, err, want)
+	}
+
+	for _, tt := range []struct {
+		input string
+		scale float64
+		want  string
+	}{
+		{`[[1]]`, 0, "JSON object"},
+		{``, 0, "empty input"},
+		{`{"b":[[1]]}`, 0, "a: missing"},
+		{`{"a":[[1]]}`, 0, "b: missing"},
+		{`{"a":[[1]],"b":[[1]],"d":[[1]]}`, 0, "unknown field"},
+		{`{"a":[[1]],"b":[[1.5]]}`, 0, "b: row 0, column 0"},
+		{`{"a":[[1]],"b":[["1"]]}`, 0, "expected a number"},
+		{`{"a":[[1]],"b":[[1]]} 2`, 0, "trailing"},
+		{`{"a":[[1]],"b":[[1]]}`, -1, "-scale"},
+		{`{"a":[[1]],"b":[[1]]}`, 1e200, "square"},
+		{`{"a":[[1]],"b":[[1]]}`, 1e-200, "square"},
+	} {
+		if _, err := ReadQAP(strings.NewReader(tt.input), tt.scale); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s, scale %v: got error %v; want one containing %q", tt.input, tt.scale, err, tt.want)
+		}
+	}
+}

@@ -154,7 +154,10 @@ hybrid genetic algorithm, must beat it on the benchmarks to be added.
 - Input: `{"a": [[...]], "b": [[...]], "c": [[...]]}`, with `"c"` optional.
 - Flags: `-iterations` and `-seed` for the search, `-time` to limit the exact
   solve, `-heuristic` to skip it, plus `-scale`, `-cycles` and `-matrix`.
-- `-time` defaults to a finite limit, so that the command always ends.
+- `-time` defaults to 10 s, so that the command always ends. It doesn't include
+  the tabu search, whose default is 10,000 iterations.
+- Overflow found while solving exits 3, as in `lsap`. Costs that `New` rejects as
+  too large exit 1.
 - `-scale s` scales A and B by s and C by s², so costs are divided by s².
 - Output adds a new status, `"feasible"`, for a solution not proven optimal:
 

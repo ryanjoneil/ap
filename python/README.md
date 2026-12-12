@@ -8,6 +8,7 @@ A thin Python interface to the [`ap`](../README.md) solvers in this repo.
 | `klsap(costs, k)` | the `k` cheapest linear sum assignments, in order |
 | `lbap(costs)` | linear bottleneck assignment: minimize the largest cost used |
 | `mcm(graph)` | maximum cardinality bipartite matching |
+| `qap(a, b, c)` | quadratic assignment: costs depend on pairs of assignments |
 
 It isn't on PyPI yet. Build it from a checkout of the whole repo, with
 [Go](https://go.dev/dl) 1.27 or later. Built wheels contain the solver binaries
@@ -47,8 +48,20 @@ edges = ap.Edges(
 print(ap.lsap(edges).cost)  # 8
 ```
 
+`qap` is far harder to solve. It returns the best solution it finds, a lower bound
+on the optimal cost, and whether the solution is proven optimal. By default it
+stops trying to prove that after 10 seconds; see `time_limit`.
+
+```python
+flow = [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]]
+distance = [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
+r = ap.qap(flow, distance)
+print(r.cost, r.permutation, r.optimal)  # 36 [0 1 2 3] True
+```
+
 The solvers work on 64-bit integers. For fractional costs, pass `scale`, which
-multiplies each cost and rounds it; results are divided by it again.
+multiplies each cost and rounds it; results are divided by it again. For `qap`,
+it multiplies `a` and `b`, and its square multiplies `c`.
 
 ```python
 print(ap.lsap([[1.5, 2], [2, 1.5]], scale=10).cost)  # 3.0

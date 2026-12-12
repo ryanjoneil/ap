@@ -11,7 +11,7 @@ from ._errors import InvalidProblemError
 
 _MAX_EXACT_FLOAT = 2**53
 
-_DENSE_COSTS, _SPARSE_COSTS, _DENSE_GRAPH, _SPARSE_GRAPH = 1, 2, 3, 4
+_DENSE_COSTS, _SPARSE_COSTS, _DENSE_GRAPH, _SPARSE_GRAPH, _QAP = 1, 2, 3, 4, 5
 
 
 class Edges:
@@ -130,10 +130,35 @@ def encode_graph(graph: Any) -> bytes:
     return _encode(_SPARSE_GRAPH, edges.shape, len(u), u, v)
 
 
+def encode_qap(a: Any, b: Any, c: Any, scale: float | None) -> bytes:
+    """Encode a QAP instance, scaling a and b by scale and c by its square."""
+    square = None if scale is None else scale * scale
+    matrices = []
+    for name, x, s in (("a", a, scale), ("b", b, scale), ("c", c, square)):
+        if name == "c" and x is None:
+            continue
+        if to_edges(x) is not None:
+            raise InvalidProblemError(f"{name} must be a dense matrix")
+        try:
+            m = to_dense(x)
+            matrices.append(_costs(m, s))
+        except InvalidProblemError as e:
+            raise InvalidProblemError(f"{name}: {e}") from e
+        n = len(matrices[0])
+        if m.shape != (n, n):
+            raise InvalidProblemError(
+                f"{name} must be {n}x{n}, not {m.shape[0]}x{m.shape[1]}"
+            )
+    return _encode(_QAP, matrices[0].shape, len(matrices), *matrices)
+
+
 def _encode(
     kind: int, shape: tuple[int, ...], edges: int, *arrays: NDArray[Any]
 ) -> bytes:
-    """Encode a problem; internal/cli/binary.go documents the format."""
+    """Encode a problem; internal/cli/binary.go documents the format.
+
+    For a QAP, edges is the number of matrices.
+    """
     if min(shape) < 0:
         raise InvalidProblemError(f"shape must not be negative: {shape}")
     parts: list[Any] = [struct.pack("<4sHHQQQ", b"\0APB", 1, kind, *shape, edges)]
