@@ -18,8 +18,8 @@ const usageText = `lsap solves linear sum assignment problems, given a square co
 
 Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
 a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
-unless -scale k is given, which multiplies each cost by k and rounds it to an
-integer. Reported costs, dual prices and reduced costs are divided by k.
+unless -scale s is given, which multiplies each cost by s and rounds it to an
+integer. Reported costs, dual prices and reduced costs are divided by s.
 The output has a "status" of "optimal" or "infeasible".
 
 Usage:
@@ -88,6 +88,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	p, err := a.Assign()
 	if errors.Is(err, ap.ErrInfeasible) {
 		return write(stdout, stderr, output{Status: cli.StatusInfeasible})
+	}
+	if errors.Is(err, ap.ErrOverflow) {
+		return cli.Fail(stderr, name, fmt.Errorf("%w; use a smaller -scale or smaller costs", err))
 	}
 	if err != nil {
 		return cli.Fail(stderr, name, err)

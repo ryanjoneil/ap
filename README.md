@@ -3,8 +3,9 @@
 This package provides data structures common to formulating and solving
 [assignment problems][ap], as well as codes for solving three variants: the
 linear sum assignment problem (LSAP), maximum cardinality bipartite matching
-(MCM), and the linear bottleneck assignment problem (LBAP). More details about
-these can be found in:
+(MCM), and the linear bottleneck assignment problem (LBAP), and for ranking the
+k best LSAP assignments (k-best LSAP). More details about these can be found
+in:
 
 ```text
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
@@ -27,16 +28,17 @@ possible in a bipartite graph, no two of which share a vertex.
 
 ## Quick Start: CLI
 
-There is one binary per solver: `lsap`, `mcm` and `lbap`. Install them using
-Go.
+There is one binary per solver: `lsap`, `mcm`, `lbap` and `klsap`. Install them
+using Go.
 
 ```bash
 go install github.com/ryanjoneil/ap/cmd/lsap@latest
 go install github.com/ryanjoneil/ap/cmd/mcm@latest
 go install github.com/ryanjoneil/ap/cmd/lbap@latest
+go install github.com/ryanjoneil/ap/cmd/klsap@latest
 ```
 
-All three read one JSON value from standard input and write one JSON object to
+All of them read one JSON value from standard input and write one JSON object to
 standard output. A top-level array is dense input, and a top-level object is
 sparse input. The output always has a `"status"` of `"optimal"` or
 `"infeasible"`, and both exit 0. Invalid input or a bad flag writes
@@ -94,8 +96,8 @@ echo '{"n":2,"edges":[[0,0,1],[1,0,2]]}' | lsap
 
 Costs must be integers. A cost written with a fraction or exponent, such as
 `5.0` or `1e3`, is accepted if its value is an integer of magnitude at most
-2^53. Use `-scale k` to multiply each cost by `k` and round it to an integer;
-reported costs, dual prices and reduced costs are divided by `k`. Without it,
+2^53. Use `-scale s` to multiply each cost by `s` and round it to an integer;
+reported costs, dual prices and reduced costs are divided by `s`. Without it,
 a non-integer cost is an error.
 
 ```bash
@@ -115,8 +117,8 @@ lsap solves linear sum assignment problems, given a square cost matrix.
 
 Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
 a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
-unless -scale k is given, which multiplies each cost by k and rounds it to an
-integer. Reported costs, dual prices and reduced costs are divided by k.
+unless -scale s is given, which multiplies each cost by s and rounds it to an
+integer. Reported costs, dual prices and reduced costs are divided by s.
 The output has a "status" of "optimal" or "infeasible".
 
 Usage:
@@ -142,8 +144,8 @@ Flags:
     	output matrix assignment form
   -rc
     	output reduced costs (a matrix for dense input, a [u, v, rc] list for sparse input)
-  -scale k
-    	multiply costs by k and round them to integers, to accept non-integer costs (0, the default, means off)
+  -scale s
+    	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
 ```
 
 ### `mcm`
@@ -226,8 +228,8 @@ matrix. It minimizes the largest cost used in a perfect assignment.
 
 Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
 a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
-unless -scale k is given, which multiplies each cost by k and rounds it to an
-integer. The reported cost, the bottleneck value, is divided by k.
+unless -scale s is given, which multiplies each cost by s and rounds it to an
+integer. The reported cost, the bottleneck value, is divided by s.
 The output has a "status" of "optimal" or "infeasible".
 
 Usage:
@@ -249,8 +251,64 @@ Flags:
     	output cyclic assignment form
   -matrix
     	output matrix assignment form
-  -scale k
-    	multiply costs by k and round them to integers, to accept non-integer costs (0, the default, means off)
+  -scale s
+    	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
+```
+
+### `klsap`
+
+`klsap` takes the same input as `lsap` and a required `-k`, and lists the `k`
+best assignments in nondecreasing order of cost. If there are fewer than `k`
+assignments it lists them all, and if there are none the status is
+`"infeasible"` with an empty list. `-cycles` and `-matrix` apply to each
+assignment.
+
+```bash
+echo '[[90,76,75,70],[35,85,55,65],[125,95,90,105],[45,110,95,115]]' | klsap -k 3
+```
+
+```json
+{"status":"optimal","assignments":[{"cost":265,"permutation":[3,2,1,0]},{"cost":276,"permutation":[1,3,2,0]},{"cost":280,"permutation":[2,3,1,0]}]}
+```
+
+```bash
+klsap -h
+```
+
+```text
+klsap ranks the k best assignments of a linear sum assignment problem, given
+a square cost matrix, in nondecreasing order of cost.
+
+Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
+a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
+unless -scale s is given, which multiplies each cost by s and rounds it to an
+integer. Reported costs are divided by s. The flag -k is required.
+The output has a "status" of "optimal" or "infeasible", and a list of
+"assignments". If there are fewer than k assignments, all are listed.
+
+Usage:
+
+klsap -k 3 < input.json -cycles > output.json
+echo '[[1.5,2],[2,1.5]]' | klsap -k 2 -scale 10
+
+cat <<EOF | klsap -k 3 | jq
+[
+	[  90,  76,  75,  70 ],
+	[  35,  85,  55,  65 ],
+	[ 125,  95,  90, 105 ],
+	[  45, 110,  95, 115 ]
+]
+EOF
+
+Flags:
+  -cycles
+    	output cyclic assignment form
+  -k int
+    	number of assignments to rank (required, at least 1)
+  -matrix
+    	output matrix assignment form
+  -scale s
+    	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
 ```
 
 ## Quick Start: Packages
@@ -262,7 +320,7 @@ Examples are available in the [package docs][docs].
 Package `ap` provides the types shared by the solvers: `Permutation`, `Cycles`
 and `Matrix` representations of an assignment; `Edge` and `Pair` for sparse
 input; `DualPrices`; the `Integer` constraint that costs are generic over; and
-`ErrInfeasible`.
+the errors `ErrInfeasible` and `ErrOverflow`.
 
 ```bash
 go get github.com/ryanjoneil/ap
@@ -312,11 +370,16 @@ if err != nil {
 fmt.Println(p, a.Cost()) // [1 2 0] 49
 ```
 
+`Assign` returns `ap.ErrOverflow` if solving would overflow the cost type. Use
+a wider type, such as `int64`, or smaller costs.
+
 Both variants report dual prices and reduced costs, and both are incremental:
-`Remove` forbids an edge, and the next `Assign` re-solves from the previous
-solution rather than starting over. `ReducedCost` returns `(T, bool)`, where
-the bool is false for an edge that is missing or removed. `Copy` returns an
-independent solver, which makes it easy to explore what-if removals.
+`Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
+next `Assign` re-solves from the previous solution rather than starting over.
+Fixes that conflict, such as requiring a forbidden edge, make `Assign` return
+`ap.ErrInfeasible`. `ReducedCost` returns `(T, bool)`, where the bool is false
+for an edge that is missing, forbidden, or blocked by a required edge. `Copy`
+returns an independent solver, which makes it easy to explore what-if fixes.
 
 ```go
 a, err := lsap.NewSparse(3, []ap.Edge[int64]{
@@ -337,21 +400,26 @@ rc, ok := a.ReducedCost(0, 0)
 fmt.Println(rc, ok) // 2 true
 
 b := a.Copy()
-b.Remove(0, 1)
+b.Fix(0, 1, false)
 p, err = b.Assign()
 fmt.Println(p, b.Cost(), err) // [0 2 1] 13 <nil>
 fmt.Println(a.Cost())         // 8: a is unchanged
 
-b.Remove(2, 1)
+b.Fix(2, 1, false)
 _, err = b.Assign()
 fmt.Println(errors.Is(err, ap.ErrInfeasible)) // true
+
+c := a.Copy()
+c.Fix(1, 2, true) // require row 1 to take column 2
+p, err = c.Assign()
+fmt.Println(p, c.Cost(), err) // [0 2 1] 13 <nil>
 ```
 
 ### `ap/mcm`: maximum cardinality matching solver
 
 Package `ap/mcm` finds a maximum cardinality matching in a bipartite graph,
 given as a boolean adjacency matrix with `New` or as edges with `NewSparse`.
-It also supports `Remove`, incremental re-solve and `Copy`.
+It also supports `Fix`, incremental re-solve and `Copy`.
 
 ```bash
 go get github.com/ryanjoneil/ap/mcm
@@ -363,17 +431,22 @@ if err != nil {
     log.Fatal(err)
 }
 
-fmt.Println(m.Match()) // [0 2]: entry u is the column matched to u, or -1
-fmt.Println(m.Size())  // 2
+mate, err := m.Match()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(mate)     // [0 2]: entry u is the column matched to u, or -1
+fmt.Println(m.Size()) // 2
 ```
 
 `Assign` returns the matching as a `Permutation` when it is perfect, and
-`ap.ErrInfeasible` otherwise.
+`ap.ErrInfeasible` otherwise. `Match` returns `ap.ErrInfeasible` only when
+fixes conflict.
 
 ### `ap/lbap`: linear bottleneck assignment problem solver
 
 Package `ap/lbap` solves the bottleneck variant with a threshold algorithm. It
-offers `New`, `NewSparse`, `Assign`, `Cost`, `Remove` and `Copy`, like `lsap`.
+offers `New`, `NewSparse`, `Assign`, `Cost`, `Fix` and `Copy`, like `lsap`.
 Many assignments are often optimal for a bottleneck problem. Which one is
 returned is deterministic but otherwise unspecified.
 
@@ -398,11 +471,56 @@ if err != nil {
 fmt.Println(p, a.Cost()) // [1 2 0] 23
 ```
 
+### `ap/klsap`: k-best assignment ranking
+
+Package `ap/klsap` ranks the k best assignments of an LSAP with Murty's
+method, solving each subproblem incrementally with `lsap`. It offers `New`,
+`NewSparse`, `Next` and `Cost`. Each `Next` returns the next assignment in
+nondecreasing order of cost, and `ap.ErrInfeasible` once there are no more,
+whether after k or because the problem has fewer assignments.
+
+```bash
+go get github.com/ryanjoneil/ap/klsap
+```
+
+```go
+a, err := klsap.New([][]int{
+    {90, 76, 75, 70},
+    {35, 85, 55, 65},
+    {125, 95, 90, 105},
+    {45, 110, 95, 115},
+}, 3)
+if err != nil {
+    log.Fatal(err)
+}
+
+for {
+    p, err := a.Next()
+    if errors.Is(err, ap.ErrInfeasible) {
+        break // No more assignments.
+    }
+    if err != nil {
+        log.Fatal(err)
+    }
+    fmt.Println(p, a.Cost())
+}
+// [3 2 1 0] 265
+// [1 3 2 0] 276
+// [2 3 1 0] 280
+```
+
 ## Benchmarks
 
-`bench/` compares `lsap` with SciPy and OR-Tools on the instance classes of
-the book's Section 4.10.1. See [bench/RESULTS.md](bench/RESULTS.md) for the
-results and [bench/README.md](bench/README.md) for how to reproduce them.
+Every solver has Go benchmarks, run with `go test -bench .`. The large ones
+use the instance classes of the book's Section 4.10.1 at n = 1,000 to
+100,000. They take seconds to minutes per run, so they are opt-in:
+
+```bash
+AP_BENCH_LARGE=1 go test -p 1 -run '^$' -bench Large ./lsap ./klsap
+```
+
+See [bench/RESULTS.md](bench/RESULTS.md) for results and
+[bench/README.md](bench/README.md) for how to run and compare them.
 
 ## References
 
@@ -441,6 +559,15 @@ R.E. Machol and M. Wien. A hard assignment problem. Oper. Res.,
 24:190-192, 1976.
 
 R.E. Machol and M. Wien. Errata. Oper. Res., 25:364, 1977.
+
+Katta G. Murty.
+"An algorithm for ranking all the assignments in order of increasing cost."
+Operations Research 16(3) (1968): 682-687.
+
+C.R. Pedersen, L.R. Nielsen, and K.A. Andersen.
+"A note on ranking assignments using reoptimization."
+Technical Report 2005/2, Department of Mathematical Sciences,
+University of Aarhus (2005).
 ```
 
 [ap]:   https://en.wikipedia.org/wiki/Assignment_problem

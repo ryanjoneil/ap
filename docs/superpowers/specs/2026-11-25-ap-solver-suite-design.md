@@ -57,8 +57,8 @@ algorithms or chapter structure.
   `ap.Integer` (signed integer types). Exact integer arithmetic avoids the
   tolerance bugs common in floating-point assignment codes, such as cycling
   and wrong optimality checks.
-- **The CLIs accept floats through `-scale`.** With `-scale k`, each input cost
-  is multiplied by `k` and rounded to the nearest `int64`. Without `-scale`,
+- **The CLIs accept floats through `-scale`.** With `-scale s`, each input cost
+  is multiplied by `s` and rounded to the nearest `int64`. Without `-scale`,
   any non-integer cost is an error whose message suggests `-scale`.
 - **`lsap` stays incremental.** Its value is incremental re-solving: remove
   an edge and re-optimize with a single augmentation (O(n²) dense), plus a
@@ -79,7 +79,7 @@ Each milestone is a GitHub milestone and a release.
 | Milestone | Contents |
 |---|---|
 | **v0.5** | `ap`/`lsap` API cleanup; sparse `lsap`; shared internal plumbing and CLI conventions; `mcm` (bipartite matching); `lbap` (bottleneck assignment, closes #2); benchmark instance generators. |
-| v0.6 | k-best assignments (Murty's ranking), built on incremental `lsap`. |
+| v0.6 | `klsap`: k-best assignments (Murty's ranking), built on incremental `lsap`; `Fix` replaces `Remove` in `lsap`, `lbap` and `mcm` (#38). |
 | v0.7 | Quadratic assignment (QAP): strong heuristics for large instances, plus an exact branch-and-bound with the Gilmore–Lawler bound for small instances (n ≤ about 30). Benchmarked against QAPLIB's best-known solutions. |
 | Later, as wanted | Rectangular and k-cardinality LSAP; a one-shot LSAP algorithm if benchmarks call for it; balanced and lexicographic bottleneck assignment; semi-assignment; axial 3-index assignment. |
 
@@ -125,10 +125,13 @@ under `cmd/<package>`. Each package provides:
   feasible assignment exists.
 - Result accessors that are valid after a successful solve (`Cost()` and
   others).
-- `Remove(u, v int)` forbids an edge for later solves. It's a no-op if the
-  edge doesn't exist or is already removed.
+- `Fix(u, v int, value bool)` constrains an edge for later solves: true
+  requires it, false forbids it. Fixes that conflict (requiring a forbidden or
+  missing edge, fixing an edge both ways, requiring two edges that share a row
+  or column) make the next solve return `ap.ErrInfeasible`. There is no unfix;
+  call `Copy` first to keep a way back.
 - `Copy()` returns an independent solver, including its current solution
-  state, so the next re-solve after `Remove` stays incremental.
+  state, so the next re-solve after `Fix` stays incremental.
 - Solvers aren't safe for concurrent use. Use `Copy` to work in parallel.
 - After a solve returns an error, the solver's results are undefined. The
   solver can still be copied or discarded, but further solves aren't
@@ -174,8 +177,8 @@ After v0.5, `ap` contains exactly: `Permutation`, `Cycles`, `Matrix`,
 **Consistency is enforced by tests, not interfaces.** An internal test checks
 that every solver has the shared method set with the agreed signatures
 (`Assign() (ap.Permutation, error)`, `Cost() T` where the problem has costs,
-`Remove(u, v int)`, and `Copy()` returning its own concrete type), so the
-packages can't drift apart.
+`Fix(u, v int, value bool)`, and `Copy()` returning its own concrete type), so
+the packages can't drift apart.
 
 ### Citations
 
@@ -221,8 +224,11 @@ Constructors return descriptive errors, never panic, for:
   ragged rows;
 - a sparse edge with an endpoint out of range;
 - a duplicate sparse edge (same `U, V`);
-- costs whose range could overflow `T` during solving. Each solver documents
-  its exact bound and tests it at the boundary.
+- costs that can't be represented in `T`. Each constructor documents its
+  exact rule and tests it at the boundary. One exception: `lsap.NewSparse`
+  also rejects a cost equal to `T`'s maximum, which is representable but is
+  the value its search uses to mark an unlabelled column. `Assign` returns `ap.ErrOverflow`
+  when the solve would overflow `T`.
 
 ### Internal packages (`internal/`)
 
@@ -248,12 +254,12 @@ Every binary:
   code 0, because infeasible is a valid answer and not an error;
 - on invalid input, writes a message to stderr and exits with code 1, with
   no stdout output and no panic;
-- supports `-h`; binaries whose problems have costs also support `-scale k`;
+- supports `-h`; binaries whose problems have costs also support `-scale s`;
   binaries that return a permutation support `-cycles` and `-matrix`. A flag
   a binary doesn't support is a usage error (exit 1), which is Go's `flag`
   default;
 - with `-scale`, reports costs, dual prices and reduced costs in the
-  original units (divided by `k`, as JSON numbers). The solution is exact for
+  original units (divided by `s`, as JSON numbers). The solution is exact for
   the scaled integer problem;
 - keeps its logic in a testable `run(args, stdin, stdout, stderr) int`
   function, with `main` as a thin wrapper. CLIs get tests, which they have
@@ -293,7 +299,9 @@ func (a *LSAP[T]) Copy() *LSAP[T]
 - **Big-M soundness (dense).** If the dense kernel keeps big-M for removed
   edges, validation in `New` must guarantee that the optimum uses an M edge
   only when no assignment exists without one. For example, require
-  n · (max cost − min cost) < M, with no overflow anywhere in the solver.
+  n · (max cost − min cost) < M. Overflow in the solver is detected, not
+  ruled out up front: `Assign` returns `ap.ErrOverflow` instead of a wrong
+  answer.
   After solving, any M edge in the assignment means `ErrInfeasible`.
 - `ReducedCost(u, v)` uses the comma-ok form: it returns `ok == false` for a
   removed or nonexistent edge, the way a map lookup does, so callers never
@@ -415,20 +423,17 @@ func (a *LBAP[T]) Copy() *LBAP[T]
   `go test -bench .` practical. Benchmark setup must not allocate huge inputs
   for each iteration (the current `BenchmarkSolve10K` builds an 800 MB matrix
   per iteration).
-- **External comparison**, run by hand and not in CI. `lsap` is compared with
-  SciPy's `linear_sum_assignment` and OR-Tools' linear assignment solver on
-  dense n = 1,000 and 5,000, and on sparse instances of about 1 million edges
-  (n ≈ 100,000, average degree ≈ 10).
-  Results are recorded in a markdown file in the repo, with machine, versions
-  and commands. If `lsap` loses badly on one-shot dense solves, a "one-shot
-  LSAP algorithm" issue is filed for a later milestone. If sparse `lsap`
-  loses badly, a follow-up issue is filed too. Neither blocks v0.5, as long as
-  the results are recorded honestly. The reference machine is the project
-  owner's development machine. The external tools are installed in an
-  isolated Python virtual environment at their current releases, with exact
-  versions recorded alongside the results. Scripts for the
-  external tools may use Python; they live outside the Go module's packages
-  and are never needed to build or test.
+- **Large benchmarks**, opt-in and not in CI. Go benchmarks named
+  `BenchmarkLarge...` skip themselves unless `AP_BENCH_LARGE` is set. They
+  time `lsap` on dense n = 1,000 and 5,000 for each class (Machol–Wien stops
+  at 2,000), and on sparse instances of about 1 million edges (n ≈ 100,000,
+  average degree ≈ 10). Results are recorded in `bench/RESULTS.md`, with
+  machine, Go version and commands. The reference machine is the project
+  owner's development machine. The repo is Go only: v0.5 compared `lsap`
+  with SciPy and OR-Tools through a Python script, which v0.6 removed (#39).
+  That comparison is in the v0.5.0 tag's `bench/RESULTS.md`. It found `lsap`
+  within about 2.5x of the fastest external solver on the dense random
+  classes, and 11x to 29x slower on Machol–Wien and sparse instances.
 
 ### 7. Docs and release
 

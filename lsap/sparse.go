@@ -42,25 +42,54 @@ import (
 //     incrementally from the current duals and partial assignment. Removing
 //     an edge keeps the duals feasible; removing an assigned edge frees its
 //     row and column for the next search.
+//   - Edges can be required. Requiring edge (i, j) assigns i to j and sets
+//     u[i] so that the edge has reduced cost 0. Between searches column j
+//     keeps the label minT, the smallest value of T, which no relaxation
+//     beats, and the search skips it among the columns adjacent to s. So it
+//     never scans column j, never reaches row i, whose only way in is column
+//     j, and never changes u[i] or v[j]. The rest of the problem is then
+//     solved with row i and column j deleted, and the dual prices satisfy
+//     complementary slackness on every required edge.
+//   - The book does its arithmetic in unbounded integers. Here the kernel keeps
+//     every dual price within the margin b, and stops a search at the first
+//     label above the cap l, so that the unchecked labels and reduced costs
+//     cannot overflow T (see margin). initialize checks each dual price it
+//     sets, augment checks each popped label against l and each dual update
+//     against b. assign sums the objective value with unchecked additions if
+//     n·A fits in T, and otherwise counts the carries of wrapping additions,
+//     failing only if the total doesn't fit (see assign). A failed check sets
+//     the sticky overflow flag, and assign returns ap.ErrOverflow.
 type sparse[T ap.Integer] struct {
 	maxT T   // Largest value of T, cached for the search
 	n    int // n of assignment problem
+
+	b        T    // Margin: every |u[i]| and |v[j]| is at most b
+	l        T    // Label cap: every label the search scans is at most l
+	overflow bool // True once solving would overflow T; sticky
+	sumFits  bool // True if n·A fits in T, so that no cost sum overflows
+	z        T    // Objective value
 
 	g       *graph.CSR // Edges; shared between copies and never modified
 	c       []T        // c[e] = cost of edge e, parallel to g.Adj; shared
 	removed []bool     // removed[e] = true if edge e is removed; nil if none
 
+	fixCol []int // fixCol[i] = column required for row i, -1 if none; nil if none at all
+	fixRow []int // fixRow[j] = row required for column j, -1 if none; nil if none at all
+
 	u       []T   // u[i] = dual price for row i
 	v       []T   // v[j] = dual price for column j
 	rowMate []int // rowMate[i] = column assigned to row i, -1 if unassigned
+	rowEdge []int // rowEdge[i] = edge (i, rowMate[i]), if rowMate[i] ≥ 0
 	colMate []int // colMate[j] = row assigned to column j, -1 if unassigned
 
-	// infeasible is set when some row has no augmenting path, or when a row or
-	// column has no edges. Removals only shrink the graph, so it stays set.
+	// infeasible is set when some row has no augmenting path, when a row or
+	// column has no edges, or when the fixes conflict. Fixes only shrink the
+	// problem, so it stays set. It and overflow are never both set.
 	infeasible bool
 
 	// Scratch space for augment, allocated on the first call to assign. Between
-	// searches, dist[j] == maxT and done[j] == false for every column j.
+	// searches, done[j] == false for every column j, and dist[j] is minT, the
+	// smallest value of T, if column j is required, and maxT otherwise.
 	dist    []T        // dist[j] = shortest path label of column j (π_j)
 	pred    []int      // pred[j] = row preceding column j on its path
 	done    []bool     // done[j] = true if column j is scanned (j ∈ SV)
@@ -70,7 +99,9 @@ type sparse[T ap.Integer] struct {
 }
 
 // newSparse builds a sparse kernel for an n×n problem with the given edges
-// and initializes it. See NewSparse for the errors it returns.
+// and initializes it. See NewSparse for the errors it returns. If
+// initializing would overflow T, newSparse still succeeds, and assign returns
+// ap.ErrOverflow.
 func newSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*sparse[T], error) {
 	if n < 1 {
 		return nil, fmt.Errorf("lsap: n = %d; want n ≥ 1", n)
@@ -84,67 +115,136 @@ func newSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*sparse[T], error) {
 		return nil, fmt.Errorf("lsap: %w", err)
 	}
 
-	if len(c) > 0 {
-		minC, maxC := c[0], c[0]
-		for _, ce := range c {
-			minC = min(minC, ce)
-			maxC = max(maxC, ce)
+	maxT, minT := intmath.MaxOf[T](), intmath.MinOf[T]()
+	var bigA T // max |c[e]| over all edges
+	for _, ce := range c {
+		if ce == minT || ce == maxT {
+			return nil, fmt.Errorf("lsap: cost %d is out of range for %T", ce, ce)
 		}
-		k := 4 * (n + 1)
-		if !intmath.FitsScaled(k, minC) || !intmath.FitsScaled(k, maxC) {
-			return nil, fmt.Errorf(
-				"lsap: cost range [%d, %d] could overflow %T for n = %d",
-				minC, maxC, minC, n,
-			)
-		}
+		bigA = max(bigA, abs(ce))
 	}
 
 	a := &sparse[T]{
-		maxT:    intmath.MaxOf[T](),
+		maxT:    maxT,
 		n:       n,
 		g:       g,
 		c:       c,
 		u:       make([]T, n),
 		v:       make([]T, n),
 		rowMate: make([]int, n),
+		rowEdge: make([]int, n),
 		colMate: make([]int, n),
 	}
+	a.b, a.l = a.margin(bigA)
+	_, a.sumFits = intmath.MulInt(bigA, n)
 	a.initialize()
 	return a, nil
 }
 
+// margin returns the margin b on the dual prices and the cap l on the labels
+// the search scans, given the largest cost magnitude A, as
+//
+//	b = (maxT − A − 1) / 4   and   l = maxT − A − 2b − 1.
+//
+// Then A + 2b ≤ maxT − 1 − 2b, and l ≥ 2b ≥ 0. Edges are never modified, and
+// removing one only marks it, so A, b and l never change.
+//
+// If |u[i]| ≤ b and |v[j]| ≤ b, then c[e] − u[i] and c[e] − v[j] lie in
+// [−(A+b), A+b], and c[e] − u[i] − v[j] in [−(A+2b), A+2b], so none of the
+// reduced costs that initialize and reducedCost compute overflows.
+//
+// The search labels the columns adjacent to s with reduced costs, which are
+// at most A + 2b ≤ maxT − 1. When it scans column j with label d, it labels
+// each column k adjacent to row i = colMate[j] with (d − u[i]) + c[e] − v[k].
+// Dual feasibility makes every reduced cost, and so every label, nonnegative.
+// If 0 ≤ d ≤ l, then d − u[i] lies in [−b, l + b], adding c[e] gives
+// [−(A+b), l + A + b], and subtracting v[k] gives [−(A+2b), l + A + 2b] =
+// [−(A+2b), maxT − 1]. So no intermediate overflows, and every label is at
+// most maxT − 1, below the maxT that marks an unlabelled column.
+//
+// The cap costs no false alarms when a sink is reachable. The search scans
+// labels in nondecreasing order and ends with δ, the sink's label, so if it
+// scans a label above l ≥ 2b, then either it finds no sink or δ > 2b. In the
+// second case u[s] + δ > b, since u[s] ≥ −b, and the dual update would fail
+// anyway. In the first case the true answer is that no augmenting path
+// exists, and the search reports overflow instead, so removed or missing
+// edges can turn ap.ErrInfeasible into ap.ErrOverflow.
+//
+// The dual prices change only in initialize, which checks each one against b
+// before using it, in require, which checks u[i] = c[e] − v[j] against b
+// before setting it (see require), and in the dual update, which raises u[s]
+// by δ and, for each scanned column j, raises u[colMate[j]] and lowers v[j]
+// by r = δ − dist[j]. Both δ and r lie in [0, l], since 0 ≤ dist[j] ≤ δ ≤ l.
+// So the update checks only δ ≤ b − u[s], r ≤ b − u[colMate[j]] and
+// r ≤ v[j] + b, whose right-hand sides lie in [0, 2b] and can't overflow.
+//
+// No cost is the smallest value of T, so A ≤ maxT and maxT − A − 1 doesn't
+// overflow. If A = maxT, then there is no margin, and margin returns −1 for
+// both, so that every check fails.
+func (a *sparse[T]) margin(bigA T) (b, l T) {
+	if bigA == a.maxT {
+		return -1, -1
+	}
+	b = (a.maxT - bigA - 1) / 4
+	return b, a.maxT - bigA - 2*b - 1
+}
+
+// inMargin reports whether |x| ≤ a.b, without computing |x|.
+func (a *sparse[T]) inMargin(x T) bool {
+	return -a.b <= x && x <= a.b
+}
+
 // initialize performs column reduction, then row reduction, then a greedy
 // partial assignment on zero reduced cost edges. It marks the problem
-// infeasible if any row or column has no edges.
+// infeasible if any row or column has no edges, and does no arithmetic in
+// that case, so that infeasibility takes precedence over overflow. Otherwise
+// it checks each dual price against the margin (see margin) as it sets it,
+// before the price is used. If one is outside the margin, initialize sets
+// a.overflow and stops.
 func (a *sparse[T]) initialize() {
 	g, c, u, v := a.g, a.c, a.u, a.v
 
-	for j := range v {
-		v[j] = a.maxT
-		a.colMate[j] = -1
-	}
-	for e, j := range g.Adj {
-		v[j] = min(v[j], c[e])
-	}
-	for j := range v {
-		// Every cost is below maxT by the overflow bound, so v[j] == maxT
-		// means column j has no edges.
-		if v[j] == a.maxT {
-			v[j] = 0
+	for i := 0; i < a.n; i++ {
+		a.rowMate[i] = -1
+		a.colMate[i] = -1
+		if g.Start[i] == g.Start[i+1] {
 			a.infeasible = true
+		}
+	}
+	seen := make([]bool, a.n) // seen[j] = true if column j has an edge
+	for e, j := range g.Adj {
+		if !seen[j] {
+			seen[j] = true
+			v[j] = c[e]
+		} else {
+			v[j] = min(v[j], c[e])
+		}
+	}
+	for j := range v {
+		if !seen[j] {
+			a.infeasible = true
+		}
+	}
+	if a.infeasible {
+		return
+	}
+
+	for j := range v {
+		if !a.inMargin(v[j]) {
+			a.overflow = true
+			return
 		}
 	}
 
 	for i := 0; i < a.n; i++ {
-		a.rowMate[i] = -1
 		lo, hi := g.Start[i], g.Start[i+1]
-		if lo == hi {
-			a.infeasible = true
-			continue
-		}
 		ui := c[lo] - v[g.Adj[lo]]
 		for e := lo + 1; e < hi; e++ {
 			ui = min(ui, c[e]-v[g.Adj[e]])
+		}
+		if !a.inMargin(ui) {
+			a.overflow = true
+			return
 		}
 		u[i] = ui
 		// Columns are sorted within a row, so this takes the lowest index.
@@ -152,6 +252,7 @@ func (a *sparse[T]) initialize() {
 			j := g.Adj[e]
 			if a.colMate[j] < 0 && c[e]-ui-v[j] == 0 {
 				a.rowMate[i] = j
+				a.rowEdge[i] = e
 				a.colMate[j] = i
 				break
 			}
@@ -159,9 +260,23 @@ func (a *sparse[T]) initialize() {
 	}
 }
 
+// assign solves and sums the cost of the assignment. Every partial sum has at
+// most n terms, each of magnitude at most A, so if n·A fits in T, no partial
+// sum overflows, and the additions go unchecked.
+//
+// Otherwise a partial sum can leave T even when the total fits, since the
+// costs can have either sign, so assign adds with intmath.AddWrap and counts
+// the carries. By induction on the terms, the exact partial sum is always
+// z + carry·2^w, where w is the width of T. Then the exact total lies in T,
+// and equals z, exactly when carry = 0: if carry ≥ 1, the total is at least
+// minT + 2^w = maxT + 1, and if carry ≤ −1, at most maxT − 2^w = minT − 1.
+// |carry| ≤ n, so carry can't overflow.
 func (a *sparse[T]) assign() (ap.Permutation, error) {
 	if a.infeasible {
 		return nil, ap.ErrInfeasible
+	}
+	if a.overflow {
+		return nil, ap.ErrOverflow
 	}
 	if a.dist == nil {
 		a.dist = make([]T, a.n)
@@ -170,13 +285,41 @@ func (a *sparse[T]) assign() (ap.Permutation, error) {
 		for j := range a.dist {
 			a.dist[j] = a.maxT
 		}
+		minT := intmath.MinOf[T]()
+		for j, r := range a.fixRow {
+			if r >= 0 {
+				a.dist[j] = minT
+			}
+		}
 	}
 	for s := 0; s < a.n; s++ {
 		if a.rowMate[s] < 0 && !a.augment(s) {
+			if a.overflow {
+				return nil, ap.ErrOverflow
+			}
 			a.infeasible = true
 			return nil, ap.ErrInfeasible
 		}
 	}
+
+	var z T
+	carry := 0
+	for _, e := range a.rowEdge {
+		ce := a.c[e]
+		if a.sumFits {
+			z += ce
+			continue
+		}
+		var k int
+		z, k = intmath.AddWrap(z, ce)
+		carry += k
+	}
+	if carry != 0 {
+		a.overflow = true
+		return nil, ap.ErrOverflow
+	}
+	a.z = z
+
 	p := make(ap.Permutation, a.n)
 	copy(p, a.rowMate)
 	return p, nil
@@ -187,23 +330,40 @@ func (a *sparse[T]) assign() (ap.Permutation, error) {
 // path. This is Procedure Shortest_path(s) (book Algorithm 4.9) followed by
 // the augmentation of Hungarian_SP (Algorithm 4.10). It returns false, and
 // changes nothing, if no unassigned column can be reached from s.
+//
+// As a departure from the source, augment stops at the first scanned label
+// above the cap a.l, and checks that the dual update keeps the dual prices
+// within the margin a.b (see margin), which makes the unchecked labels safe.
+// If either check fails, augment sets a.overflow and returns false, without
+// augmenting. It may then have updated some of the dual prices, but each
+// stays within the margin.
+//
+// As a departure from the source, augment never labels a required column
+// (see sparse). Their labels stay minT, so the relaxation's comparison
+// rejects them, and the first loop, which doesn't compare, skips them. A
+// label of −1 would not do: after the dual prices move, an edge into a
+// required column can have negative reduced cost. Every label augment
+// computes is at least −(A+2b) > minT (see margin), so none beats minT.
 func (a *sparse[T]) augment(s int) bool {
 	g, c, u, v := a.g, a.c, a.u, a.v
 	dist, pred, done := a.dist, a.pred, a.done
-	removed, colMate := a.removed, a.colMate
-	maxT := a.maxT
+	removed, fixed, colMate := a.removed, a.fixRow, a.colMate
+	maxT, l := a.maxT, a.l
 	h := a.heap[:0]
 	touched := a.touched[:0]
 	scanned := a.scanned[:0]
 
-	// Label the columns adjacent to s. There are no duplicate edges, so each
-	// column is labelled once here.
+	// Label the columns adjacent to s, apart from the required ones. There
+	// are no duplicate edges, so each column is labelled once here.
 	us := u[s]
 	for e := g.Start[s]; e < g.Start[s+1]; e++ {
 		if removed != nil && removed[e] {
 			continue
 		}
 		j := g.Adj[e]
+		if fixed != nil && fixed[j] >= 0 {
+			continue
+		}
 		d := c[e] - us - v[j]
 		dist[j] = d
 		pred[j] = s
@@ -221,6 +381,10 @@ func (a *sparse[T]) augment(s int) bool {
 			// entry is popped before any stale one.
 			continue
 		}
+		if it.d > l {
+			a.overflow = true
+			break
+		}
 		done[j] = true
 		if colMate[j] < 0 {
 			sink, delta = j, it.d
@@ -236,7 +400,8 @@ func (a *sparse[T]) augment(s int) bool {
 				continue
 			}
 			// Departure: no test of done[k]. A scanned column k has
-			// dist[k] ≤ dist[j] ≤ nd, so the comparison rejects it.
+			// dist[k] ≤ dist[j] ≤ nd, so the comparison rejects it, as it
+			// does a required column, whose label is minT.
 			k := g.Adj[e]
 			if nd := d + c[e] - v[k]; nd < dist[k] {
 				if dist[k] == maxT {
@@ -249,21 +414,19 @@ func (a *sparse[T]) augment(s int) bool {
 		}
 	}
 
-	if sink >= 0 {
-		// Dual update.
-		u[s] += delta
-		for _, j := range scanned {
-			r := delta - dist[j]
-			u[colMate[j]] += r
-			v[j] -= r
-		}
+	if sink >= 0 && !a.updateDuals(s, delta, scanned) {
+		a.overflow = true
+		sink = -1
+	}
 
+	if sink >= 0 {
 		// Augment along the path from sink back to s.
 		for j := sink; ; {
 			i := pred[j]
 			a.colMate[j] = i
 			next := a.rowMate[i]
 			a.rowMate[i] = j
+			a.rowEdge[i] = g.Find(i, j)
 			if i == s {
 				break
 			}
@@ -281,16 +444,33 @@ func (a *sparse[T]) augment(s int) bool {
 	return sink >= 0
 }
 
-// cost sums the costs of the assigned edges. The overflow bound guarantees
-// that n·max|c| fits in T.
-func (a *sparse[T]) cost() T {
-	var z T
-	for i, j := range a.rowMate {
-		if e := a.g.Find(i, j); e >= 0 {
-			z += a.c[e]
-		}
+// updateDuals raises u[s] by δ and, for each scanned column j, raises
+// u[colMate[j]] and lowers v[j] by r = δ − dist[j]. This is the dual update
+// of book Algorithm 4.9, with the departures listed on sparse. It returns
+// false, leaving the remaining prices unchanged, at the first update that
+// would leave the margin a.b. 0 ≤ r ≤ δ, so no check can overflow: b − u[i]
+// and v[j] + b lie in [0, 2b].
+func (a *sparse[T]) updateDuals(s int, delta T, scanned []int) bool {
+	u, v, b := a.u, a.v, a.b
+	if delta > b-u[s] {
+		return false
 	}
-	return z
+	u[s] += delta
+	for _, j := range scanned {
+		r := delta - a.dist[j]
+		i := a.colMate[j]
+		if r > b-u[i] || r > v[j]+b {
+			return false
+		}
+		u[i] += r
+		v[j] -= r
+	}
+	return true
+}
+
+// cost returns the objective value, which assign sums without overflow.
+func (a *sparse[T]) cost() T {
+	return a.z
 }
 
 func (a *sparse[T]) dualPrices() ap.DualPrices[T] {
@@ -311,16 +491,110 @@ func (a *sparse[T]) live(i, j int) int {
 	return e
 }
 
+// blocked reports whether edge (i, j) is unavailable because row i or column
+// j is required by a different edge. i and j must be in range.
+func (a *sparse[T]) blocked(i, j int) bool {
+	if a.fixCol == nil {
+		return false
+	}
+	ci, rj := a.fixCol[i], a.fixRow[j]
+	return (ci >= 0 && ci != j) || (rj >= 0 && rj != i)
+}
+
 func (a *sparse[T]) reducedCost(i, j int) (T, bool) {
 	e := a.live(i, j)
-	if e < 0 {
+	if e < 0 || a.blocked(i, j) {
 		return 0, false
 	}
 	return a.c[e] - a.u[i] - a.v[j], true
 }
 
+// fix requires edge (i, j) if value is true, and forbids it otherwise. A
+// conflict sets infeasible, unless overflow is already set, and changes
+// nothing else.
+func (a *sparse[T]) fix(i, j int, value bool) {
+	if i < 0 || i >= a.n || j < 0 || j >= a.n {
+		return
+	}
+	if value {
+		a.require(i, j)
+		return
+	}
+	if a.fixCol != nil && a.fixCol[i] == j {
+		a.setConflict()
+		return
+	}
+	if a.blocked(i, j) {
+		return // already unavailable; nothing to mark
+	}
+	a.remove(i, j)
+}
+
+// setConflict marks the problem infeasible, unless overflow is already set,
+// so that the two are never both set and overflow stays sticky.
+func (a *sparse[T]) setConflict() {
+	if !a.overflow {
+		a.infeasible = true
+	}
+}
+
+// require requires edge (i, j). It unassigns row i's column and column j's
+// row, unless either is already the other, assigns i to j, sets u[i] so that
+// the edge has reduced cost 0, and gives column j the label minT if the
+// scratch space exists. If i was already assigned to j, then u[i] is
+// unchanged, since assigned edges have reduced cost 0.
+//
+// u[i] = c[e] − v[j] lies in [−(A+b), A+b], so it can't overflow, but it can
+// leave the margin, which never changes. So require checks it, and sets
+// overflow if it is outside. It does no arithmetic once overflow or
+// infeasible is set: overflow may have left a v[j] outside the margin, and
+// either flag makes every later solve fail anyway.
+func (a *sparse[T]) require(i, j int) {
+	if a.fixCol != nil && a.fixCol[i] == j {
+		return
+	}
+	e := a.live(i, j)
+	if (a.fixCol != nil && (a.fixCol[i] >= 0 || a.fixRow[j] >= 0)) || e < 0 {
+		a.setConflict()
+		return
+	}
+	if a.fixCol == nil {
+		a.fixCol = make([]int, a.n)
+		a.fixRow = make([]int, a.n)
+		for k := range a.fixCol {
+			a.fixCol[k] = -1
+			a.fixRow[k] = -1
+		}
+	}
+
+	if k := a.rowMate[i]; k >= 0 && k != j {
+		a.colMate[k] = -1
+	}
+	if r := a.colMate[j]; r >= 0 && r != i {
+		a.rowMate[r] = -1
+	}
+	a.rowMate[i] = j
+	a.rowEdge[i] = e
+	a.colMate[j] = i
+	a.fixCol[i] = j
+	a.fixRow[j] = i
+	if a.dist != nil {
+		a.dist[j] = intmath.MinOf[T]()
+	}
+
+	if a.overflow || a.infeasible {
+		return
+	}
+	if ui := a.c[e] - a.v[j]; a.inMargin(ui) {
+		a.u[i] = ui
+	} else {
+		a.overflow = true
+	}
+}
+
 // remove marks edge (i, j) removed. If the edge is assigned, it is unassigned,
-// so the next solve re-optimizes row i.
+// so the next solve re-optimizes row i. It is a no-op if the edge is missing
+// or already removed.
 func (a *sparse[T]) remove(i, j int) {
 	e := a.live(i, j)
 	if e < 0 {
@@ -337,22 +611,36 @@ func (a *sparse[T]) remove(i, j int) {
 }
 
 // copy shares the graph and costs, which are never modified, and clones the
-// removals and the primal and dual solution. Scratch space is allocated by
-// the copy's first call to assign.
+// removals, the requirements and the primal and dual solution. Scratch space
+// is allocated by the copy's first call to assign, which labels the required
+// columns.
 func (a *sparse[T]) copy() kernel[T] {
 	var removed []bool
 	if a.removed != nil {
 		removed = append([]bool(nil), a.removed...)
 	}
+	var fixCol, fixRow []int
+	if a.fixCol != nil {
+		fixCol = append([]int(nil), a.fixCol...)
+		fixRow = append([]int(nil), a.fixRow...)
+	}
 	return &sparse[T]{
 		maxT:       a.maxT,
 		n:          a.n,
+		b:          a.b,
+		l:          a.l,
+		overflow:   a.overflow,
+		sumFits:    a.sumFits,
+		z:          a.z,
 		g:          a.g,
 		c:          a.c,
 		removed:    removed,
+		fixCol:     fixCol,
+		fixRow:     fixRow,
 		u:          append([]T(nil), a.u...),
 		v:          append([]T(nil), a.v...),
 		rowMate:    append([]int(nil), a.rowMate...),
+		rowEdge:    append([]int(nil), a.rowEdge...),
 		colMate:    append([]int(nil), a.colMate...),
 		infeasible: a.infeasible,
 	}

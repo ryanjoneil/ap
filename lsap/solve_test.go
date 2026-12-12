@@ -107,20 +107,30 @@ func TestNewErrors(t *testing.T) {
 			t.Errorf("%s: want error", name)
 		}
 	}
-	// M = 2·(1+1) + 1 + 1 = 6, and 4·(2+1)·6 = 72 ≤ 127.
-	if _, err := lsap.New([][]int8{{-1, 1}, {1, -1}}); err != nil {
-		t.Errorf("int8 within bound: %v", err)
+	// M = 2·(41 − 0) + 41 + 1 = 124 < 127.
+	if _, err := lsap.New([][]int8{{0, 41}, {0, 0}}); err != nil {
+		t.Errorf("int8, M = 124: %v", err)
 	}
-	// M = 2·(2+2) + 2 + 1 = 11, and 4·(2+1)·11 = 132 > 127.
-	if _, err := lsap.New([][]int8{{-2, 2}, {2, -2}}); err == nil {
-		t.Error("int8 past bound: want error")
+	// M = 2·(42 − 0) + 42 + 1 = 127, the largest int8.
+	if _, err := lsap.New([][]int8{{0, 42}, {0, 0}}); err == nil {
+		t.Error("int8, M = 127: want error")
+	}
+	// |−128| is not representable in int8. Here M = 2·(0 + 128) + 0 + 1
+	// overflows too.
+	if _, err := lsap.New([][]int8{{-128, 0}, {0, 0}}); err == nil {
+		t.Error("int8, cost −128: want error")
+	}
+	// Here M = 2·(−44 + 128) − 44 + 1 = 125 fits, so only the cost −128
+	// rejects the matrix.
+	if _, err := lsap.New([][]int8{{-128, -44}, {-44, -44}}); err == nil {
+		t.Error("int8, cost −128, M = 125: want error")
 	}
 }
 
 // TestNewBoundExampleInt32 checks the example in New's doc comment: for
-// T = int32 and n = 1000, costs in [0, 535] are accepted and costs in [0, 536]
-// are rejected. With minC = 0 and maxC = r, M = 1001·r + 1, and New requires
-// 4·1001·M ≤ 2³¹−1, that is M ≤ 536334.
+// T = int32 and n = 1000, costs in [0, 2145338] are accepted and costs in
+// [0, 2145339] are rejected. With minC = 0 and maxC = r, M = 1001·r + 1, and
+// New requires M < 2³¹−1.
 func TestNewBoundExampleInt32(t *testing.T) {
 	const n = 1000
 	matrix := func(r int32) [][]int32 {
@@ -131,13 +141,13 @@ func TestNewBoundExampleInt32(t *testing.T) {
 		c[0][1] = r
 		return c
 	}
-	// M = 1001·535 + 1 = 535536 ≤ 536334.
-	if _, err := lsap.New(matrix(535)); err != nil {
-		t.Errorf("int32, n = 1000, range [0, 535]: %v", err)
+	// M = 1001·2145338 + 1 = 2147483339 < 2147483647.
+	if _, err := lsap.New(matrix(2_145_338)); err != nil {
+		t.Errorf("int32, n = 1000, range [0, 2145338]: %v", err)
 	}
-	// M = 1001·536 + 1 = 536537 > 536334.
-	if _, err := lsap.New(matrix(536)); err == nil {
-		t.Error("int32, n = 1000, range [0, 536]: want error")
+	// M = 1001·2145339 + 1 = 2147484340 overflows int32.
+	if _, err := lsap.New(matrix(2_145_339)); err == nil {
+		t.Error("int32, n = 1000, range [0, 2145339]: want error")
 	}
 }
 
@@ -147,20 +157,20 @@ func TestNewCopiesInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Remove(0, 0)
+	a.Fix(0, 0, false)
 	_, _ = a.Assign()
 	if !reflect.DeepEqual(c, [][]int64{{1, 2}, {3, 4}}) {
 		t.Errorf("input modified: %v", c)
 	}
 }
 
-func TestRemoveInfeasible(t *testing.T) {
+func TestForbidInfeasible(t *testing.T) {
 	a, err := lsap.New([][]int64{{1, 2}, {3, 4}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Remove(0, 0)
-	a.Remove(0, 1)
+	a.Fix(0, 0, false)
+	a.Fix(0, 1, false)
 	if _, err := a.Assign(); !errors.Is(err, ap.ErrInfeasible) {
 		t.Errorf("got %v; want ErrInfeasible", err)
 	}
@@ -188,7 +198,7 @@ func checkMasked[T ap.Integer](t *testing.T, c [][]T, ok [][]bool) {
 	for i := range ok {
 		for j := range ok[i] {
 			if !ok[i][j] {
-				a.Remove(i, j)
+				a.Fix(i, j, false)
 			}
 		}
 	}
@@ -218,7 +228,7 @@ func checkMasked[T ap.Integer](t *testing.T, c [][]T, ok [][]bool) {
 
 // Random removals: the result matches brute force with the same mask, and
 // never uses a removed edge.
-func TestRemoveMatchesBruteForce(t *testing.T) {
+func TestForbidMatchesBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	for trial := 0; trial < 1000; trial++ {
 		n := 1 + rng.Intn(6)
@@ -243,15 +253,15 @@ func TestCopyIndependent(t *testing.T) {
 	}
 	_, _ = a.Assign()
 	b := a.Copy()
-	b.Remove(0, 1)
-	b.Remove(1, 1)
+	b.Fix(0, 1, false)
+	b.Fix(1, 1, false)
 	pa, _ := a.Assign()
 	if a.Cost() != 5 || !reflect.DeepEqual(pa, ap.Permutation{1, 0, 2}) {
 		t.Errorf("original changed: %v %v", pa, a.Cost())
 	}
-	a.Remove(2, 2)
+	a.Fix(2, 2, false)
 	if _, ok := b.ReducedCost(2, 2); !ok {
-		t.Error("Remove on the original removed the edge from the copy")
+		t.Error("Fix on the original forbade the edge in the copy")
 	}
 	pb, _ := b.Assign()
 	want, _ := bruteforce.MinSum(c, [][]bool{{true, false, true}, {true, false, true}, {true, true, true}})
@@ -272,7 +282,7 @@ func TestReducedCostOutOfRange(t *testing.T) {
 
 // Every 2×2 int8 matrix with entries in [-1,1], with every removal mask,
 // matches brute force.
-func TestOverflowBoundInt8(t *testing.T) {
+func TestExhaustive2x2Int8(t *testing.T) {
 	vals := []int8{-1, 0, 1}
 	for m := 0; m < 81; m++ {
 		c := [][]int8{
