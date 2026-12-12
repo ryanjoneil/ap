@@ -49,6 +49,11 @@ and extract both into one directory. Then set `AP_QAPLIB` to its absolute path:
   size 20 to 100. It then runs ten searches with different seeds, untimed. `found`
   is how many reached the best known cost, and `cost-gap-%` their average gap.
 
+`BenchmarkWorkersSearch` times a `Search` with eight seeds and 1 to 16 workers. It
+uses that many cores, so it also needs `AP_BENCH_LARGE`:
+
+    AP_BENCH_LARGE=1 AP_QAPLIB=/path/to/qaplib go test -run '^$' -bench Workers -count 5 -timeout 0 ./qap
+
 With `AP_QAPLIB` set, `go test ./qap` also checks that the solver accepts every
 instance in the directory.
 
