@@ -187,4 +187,5 @@ def _scale(a: NDArray[np.float64], scale: float) -> NDArray[np.int64]:
         x = whole + np.where(np.abs(x - whole) >= 0.5, np.sign(x), 0)
     if not ((x >= -(2.0**63)) & (x < 2.0**63)).all():
         raise InvalidProblemError("scaled costs must fit in 64-bit integers")
-    return x.astype(np.int64)
+    rounded: NDArray[np.int64] = x.astype(np.int64)
+    return rounded
