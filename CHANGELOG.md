@@ -8,6 +8,9 @@ New:
   `lbap` and `mcm` binaries. It isn't on PyPI yet.
 * #47: The binaries also read a binary input format, described in the README.
   It avoids most of the cost of JSON on large dense problems.
+* #50: `qap`, a solver for the quadratic assignment problem. `Assign` proves
+  optimality for small problems, up to about n = 15. Its context can stop it,
+  leaving the best solution found and a lower bound.
 
 Changed:
 
