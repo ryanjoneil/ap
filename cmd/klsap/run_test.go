@@ -48,6 +48,23 @@ func TestRank(t *testing.T) {
 	}
 }
 
+func TestWorkers(t *testing.T) {
+	// Many ties, so the order of the ranking is easy to disturb.
+	const in = `[[1,2,1,2,1],[2,1,2,1,2],[1,1,2,2,1],[2,2,1,1,2],[1,2,2,1,1]]`
+	_, want, _ := runString([]string{"-k", "60"}, in)
+	for _, workers := range []string{"0", "1", "3"} {
+		code, out, errOut := runString([]string{"-k", "60", "-workers", workers}, in)
+		if code != 0 || out != want {
+			t.Errorf("%s workers: %d %q %q, want %q", workers, code, out, errOut, want)
+		}
+	}
+
+	code, out, errOut := runString([]string{"-k", "1", "-workers", "-1"}, in)
+	if code != 1 || out != "" || errOut != "klsap: -workers must not be negative\n" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+}
+
 func TestInfeasible(t *testing.T) {
 	code, out, _ := runString([]string{"-k", "2"}, `{"n":2,"edges":[[0,0,1],[1,0,1]]}`)
 	if code != 0 || out != `{"status":"infeasible","assignments":[]}`+"\n" {

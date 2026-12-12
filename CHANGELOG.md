@@ -11,6 +11,8 @@ New:
   more than one, it may return a different optimal permutation each time.
 * #69: `klsap` gets `SetWorkers` too, to solve subproblems in parallel. The ranking
   is the same for any number of workers.
+* #71: `-workers` for the `qap` and `klsap` commands, and `workers=` in `apsolve`.
+  `-starts` and `starts=` run several of `qap`'s tabu searches.
 
 Changed:
 

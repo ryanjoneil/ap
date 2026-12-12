@@ -21,7 +21,8 @@ a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
 unless -scale s is given, which multiplies each cost by s and rounds it to an
 integer. Reported costs are divided by s. The flag -k is required.
 The output has a "status" of "optimal" or "infeasible", and a list of
-"assignments". If there are fewer than k assignments, all are listed.
+"assignments". If there are fewer than k assignments, all are listed. They are
+the same for any number of -workers.
 
 Usage:
 
@@ -59,6 +60,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cycles := fs.Bool("cycles", false, "output cyclic assignment form")
 	matrix := fs.Bool("matrix", false, "output matrix assignment form")
 	scale := cli.ScaleFlag(fs)
+	workers := cli.WorkersFlag(fs)
 	fs.Usage = func() {
 		_, _ = fmt.Fprint(fs.Output(), usageText)
 		fs.PrintDefaults()
@@ -68,6 +70,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if *k < 1 {
 		return cli.Fail(stderr, name, errors.New("-k must be at least 1"))
+	}
+	if err := cli.CheckWorkers(*workers); err != nil {
+		return cli.Fail(stderr, name, err)
 	}
 
 	costs, err := cli.ReadCosts(stdin, *scale)
@@ -84,6 +89,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return cli.Fail(stderr, name, err)
 	}
+
+	r.SetWorkers(*workers)
 
 	out := output{Assignments: []assignment{}}
 	for {
