@@ -302,3 +302,30 @@ func BenchmarkWorkersSearch(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkWorkersAssign times Assign with different numbers of workers. It uses
+// many cores, so it also needs AP_BENCH_LARGE.
+func BenchmarkWorkersAssign(b *testing.B) {
+	instances.SkipUnlessLarge(b)
+	dir := qaplibDir(b)
+	for _, name := range []string{"nug16b", "tai17a", "scr20"} {
+		in, err := readQAPLIB(dir, name)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, workers := range []int{1, 2, 4, 8, 16} {
+			b.Run(fmt.Sprintf("%s/workers=%d", name, workers), func(b *testing.B) {
+				for b.Loop() {
+					q, err := qap.New(in.a, in.b, nil)
+					if err != nil {
+						b.Fatal(err)
+					}
+					q.SetWorkers(workers)
+					if _, err := q.Assign(context.Background()); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}

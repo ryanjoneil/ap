@@ -177,5 +177,6 @@ Handing over subtrees to idle workers is our choice, not from a source we checke
 
 ## Left to the builder
 
-- How deep a node may be and still hand over its children.
-- Whether `Assign`'s short first search uses several starts.
+- How deep a node may be and still hand over its children. (For now, it needs at
+  least 6 unplaced facilities. To be tuned when the speedup is measured.)
+- Whether `Assign`'s short first search uses several starts. (It doesn't.)
