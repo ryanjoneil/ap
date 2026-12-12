@@ -1,6 +1,6 @@
 # ap: Change Log
 
-## v0.7.0 (unreleased)
+## v0.7.0
 
 New:
 
@@ -13,7 +13,8 @@ New:
   leaving the best solution found and a lower bound.
 * #52: `qap.Search`, a tabu search that finds good solutions to larger problems.
   `Assign` starts with a short one.
-* #54: `cmd/qap` and `apsolve.qap`.
+* #54: `cmd/qap` and `apsolve.qap`. The new status `"feasible"` means a solution
+  that was not proven optimal. Only `qap` reports it.
 * #56: QAPLIB benchmarks for `qap`, run when `AP_QAPLIB` is set.
 
 Changed:
