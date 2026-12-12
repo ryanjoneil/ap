@@ -1,0 +1,6 @@
+__pycache__/
+*.py[co]
+.venv/
+.*_cache/
+dist/
+src/apsolve/_bin/

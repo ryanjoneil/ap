@@ -1,5 +1,12 @@
 # ap: Change Log
 
+## v0.7.0 (unreleased)
+
+New:
+
+* #45: `apsolve`, a Python package in `python/` that runs the `lsap`, `klsap`,
+  `lbap` and `mcm` binaries. It isn't on PyPI yet.
+
 ## v0.6.0
 
 New:
