@@ -1,11 +1,11 @@
 # `ap`: assignment problem solvers for go
 
 This package provides data structures common to formulating and solving
-[assignment problems][ap], as well as codes for solving three variants: the
-linear sum assignment problem (LSAP), maximum cardinality bipartite matching
-(MCM), and the linear bottleneck assignment problem (LBAP), and for ranking the
-k best LSAP assignments (k-best LSAP). More details about these can be found
-in:
+[assignment problems][ap], as well as codes for solving four variants: the linear
+sum assignment problem (LSAP), maximum cardinality bipartite matching (MCM), the
+linear bottleneck assignment problem (LBAP), and the quadratic assignment
+problem (QAP); and for ranking the k best LSAP assignments (k-best LSAP). More
+details about these can be found in:
 
 ```text
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
@@ -531,6 +531,42 @@ for {
 // [2 3 1 0] 280
 ```
 
+### `ap/qap`: quadratic assignment problem solver
+
+Package `ap/qap` solves the quadratic assignment problem (QAP), where the cost
+of assigning a row depends on where the other rows go. Given a flow matrix `a`
+between facilities, a distance matrix `b` between locations and optional
+placement costs `c`, it minimizes `∑_i,k a_ik * b_φ(i)φ(k) + ∑_i c_iφ(i)` over
+permutations φ.
+
+```bash
+go get github.com/ryanjoneil/ap/qap
+```
+
+The QAP is far harder than the other problems here. `Assign` proves optimality
+by branch-and-bound, which may take seconds for n = 15 and years for n = 30. So
+it takes a context, and when stopped it returns the best permutation found, with
+`Cost` and `Bound` on either side of the optimal cost.
+
+```go
+flow := [][]int{{0, 5, 2, 0}, {5, 0, 3, 1}, {2, 3, 0, 4}, {0, 1, 4, 0}}
+distance := [][]int{{0, 1, 2, 3}, {1, 0, 1, 2}, {2, 1, 0, 1}, {3, 2, 1, 0}}
+q, err := qap.New(flow, distance, nil)
+if err != nil {
+    log.Fatal(err)
+}
+
+ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+defer cancel()
+p, err := q.Assign(ctx)
+if err != nil {
+    log.Fatal(err) // or use p, the best permutation found
+}
+fmt.Println(p, q.Cost(), q.Optimal()) // [0 1 2 3] 36 true
+```
+
+There is no `qap` binary yet.
+
 ## Python
 
 The [`apsolve`](python/README.md) package in `python/` runs these solvers from
@@ -552,8 +588,8 @@ See [bench/RESULTS.md](bench/RESULTS.md) for results and
 ## References
 
 The package documentation cites the book and the algorithm papers below. The
-Goldberg–Kennedy and Machol–Wien papers are the sources of instance classes
-used by the benchmark generators (`internal/instances`).
+Goldberg–Kennedy, Machol–Wien and Nugent–Vollmann–Ruml papers are the sources
+of instance classes used by the benchmarks.
 
 ```text
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
@@ -570,6 +606,10 @@ R. Garfinkel.
 "An improved algorithm for the bottleneck assignment problem."
 Operations Research 19 (1971): 1747–1751.
 
+P.C. Gilmore.
+"Optimal and suboptimal algorithms for the quadratic assignment problem."
+SIAM Journal on Applied Mathematics 10 (1962): 305-313.
+
 A.V. Goldberg and R. Kennedy. An efficient cost scaling algorithm for
 the assignment problem. Math. Program., 71:153-177, 1995.
 
@@ -582,14 +622,31 @@ Roy Jonker and Anton Volgenant.
 assignment problems."
 Computing 38 (1987): 325-340.
 
+T.C. Koopmans and M.J. Beckmann.
+"Assignment problems and the location of economic activities."
+Econometrica 25 (1957): 53-76.
+
+E.L. Lawler.
+"The quadratic assignment problem."
+Management Science 9 (1963): 586-599.
+
 R.E. Machol and M. Wien. A hard assignment problem. Oper. Res.,
 24:190-192, 1976.
 
 R.E. Machol and M. Wien. Errata. Oper. Res., 25:364, 1977.
 
+T. Mautor and C. Roucairol.
+"A new exact algorithm for the solution of quadratic assignment problems."
+Discrete Applied Mathematics 55 (1994): 281-293.
+
 Katta G. Murty.
 "An algorithm for ranking all the assignments in order of increasing cost."
 Operations Research 16(3) (1968): 682-687.
+
+C.E. Nugent, T.E. Vollmann, and J. Ruml.
+"An experimental comparison of techniques for the assignment of facilities to
+locations."
+Operations Research 16 (1968): 150-173.
 
 C.R. Pedersen, L.R. Nielsen, and K.A. Andersen.
 "A note on ranking assignments using reoptimization."
