@@ -8,11 +8,22 @@ Each function solves one problem by piping it through a bundled binary:
 - `klsap`: the k cheapest linear sum assignments, in order.
 - `lbap`: linear bottleneck assignment, minimizing the largest cost used.
 - `mcm`: maximum cardinality bipartite matching.
+- `qap`: quadratic assignment, where costs depend on pairs of assignments.
 """
 
 from ._errors import APError, CostOverflowError, InfeasibleError, InvalidProblemError
 from ._problem import Edges
-from ._solvers import Assignment, LSAPResult, Matching, klsap, lbap, lsap, mcm
+from ._solvers import (
+    Assignment,
+    LSAPResult,
+    Matching,
+    QAPResult,
+    klsap,
+    lbap,
+    lsap,
+    mcm,
+    qap,
+)
 
 __all__ = [
     "APError",
@@ -23,8 +34,10 @@ __all__ = [
     "InvalidProblemError",
     "LSAPResult",
     "Matching",
+    "QAPResult",
     "klsap",
     "lbap",
     "lsap",
     "mcm",
+    "qap",
 ]

@@ -13,6 +13,7 @@ New:
   leaving the best solution found and a lower bound.
 * #52: `qap.Search`, a tabu search that finds good solutions to larger problems.
   `Assign` starts with a short one.
+* #54: `cmd/qap` and `apsolve.qap`.
 
 Changed:
 

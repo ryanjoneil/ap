@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 
 	"github.com/ryanjoneil/ap"
 )
@@ -22,6 +23,9 @@ import (
 // A dense problem is its entries row by row: int64 costs, or one byte, 0 or 1,
 // per entry of a graph. A sparse problem is every edge's row, then every
 // edge's column, then, for costs, every edge's cost, all int64.
+//
+// A quadratic assignment problem is two or three dense int64 matrices, A, B and
+// optionally C, one after the other. The edges field holds their number.
 const (
 	magic      = "\x00APB"
 	version    = 1
@@ -31,11 +35,14 @@ const (
 	kindSparseCosts = 2
 	kindDenseGraph  = 3
 	kindSparseGraph = 4
+	kindQAP         = 5
 )
 
 // chunk is the number of values read at a time. The header's sizes aren't
 // trusted, so nothing larger than this is allocated before its input arrives.
 const chunk = 1 << 16
+
+var errBinaryScale = errors.New("-scale applies only to JSON input")
 
 type header struct {
 	kind              uint16
@@ -45,24 +52,18 @@ type header struct {
 // readCostsBinary reads a cost matrix in the binary format.
 func readCostsBinary(r io.Reader, scale float64) (Costs, error) {
 	if scale != 0 {
-		return Costs{}, errors.New("-scale applies only to JSON input")
+		return Costs{}, errBinaryScale
 	}
 	h, err := readHeader(r, kindDenseCosts, kindSparseCosts)
 	if err != nil {
 		return Costs{}, err
 	}
 	br := binaryReader{r: r}
-	var c Costs
+	c := Costs{N: h.rows}
 	if h.kind == kindDenseCosts {
-		c.Dense = make([][]int64, 0, min(h.rows, chunk))
-		for range h.rows {
-			row, err := br.ints(h.cols)
-			if err != nil {
-				return Costs{}, err
-			}
-			c.Dense = append(c.Dense, row)
+		if c.Dense, err = br.matrix(h.rows, h.cols); err != nil {
+			return Costs{}, err
 		}
-		c.N = h.rows
 		return c, br.end()
 	}
 
@@ -77,7 +78,6 @@ func readCostsBinary(r io.Reader, scale float64) (Costs, error) {
 	if err != nil {
 		return Costs{}, err
 	}
-	c.N = h.rows
 	c.Edges = make([]ap.Edge[int64], h.edges)
 	for i := range c.Edges {
 		c.Edges[i] = ap.Edge[int64]{U: int(us[i]), V: int(vs[i]), Cost: costs[i]}
@@ -116,9 +116,28 @@ func readPairsBinary(r io.Reader) (Pairs, error) {
 	return p, br.end()
 }
 
-// readHeader reads and checks the header. The problem must be of the given
-// dense or sparse kind.
-func readHeader(r io.Reader, dense, sparse uint16) (header, error) {
+// readQAPBinary reads a quadratic assignment problem in the binary format.
+func readQAPBinary(r io.Reader, scale float64) (QAP, error) {
+	if scale != 0 {
+		return QAP{}, errBinaryScale
+	}
+	h, err := readHeader(r, kindQAP)
+	if err != nil {
+		return QAP{}, err
+	}
+	var p QAP
+	br := binaryReader{r: r}
+	for _, m := range []*[][]int64{&p.A, &p.B, &p.C}[:h.edges] {
+		if *m, err = br.matrix(h.rows, h.cols); err != nil {
+			return QAP{}, err
+		}
+	}
+	return p, br.end()
+}
+
+// readHeader reads and checks the header. The problem must be of one of the
+// given kinds.
+func readHeader(r io.Reader, kinds ...uint16) (header, error) {
 	var b [headerSize]byte
 	if _, err := io.ReadFull(r, b[:]); err != nil {
 		return header{}, truncated(err)
@@ -130,8 +149,8 @@ func readHeader(r io.Reader, dense, sparse uint16) (header, error) {
 		return header{}, fmt.Errorf("invalid binary input: version %d is not supported; want %d", v, version)
 	}
 	h := header{kind: binary.LittleEndian.Uint16(b[6:])}
-	if h.kind != dense && h.kind != sparse {
-		return header{}, fmt.Errorf("invalid binary input: kind %d; want %d (dense) or %d (sparse)", h.kind, dense, sparse)
+	if !slices.Contains(kinds, h.kind) {
+		return header{}, fmt.Errorf("invalid binary input: kind %d; want one of %v", h.kind, kinds)
 	}
 	for i, size := range []*int{&h.rows, &h.cols, &h.edges} {
 		x := binary.LittleEndian.Uint64(b[8+8*i:])
@@ -140,13 +159,20 @@ func readHeader(r io.Reader, dense, sparse uint16) (header, error) {
 		}
 		*size = int(x)
 	}
-	if h.kind == dense {
+	switch h.kind {
+	case kindDenseCosts, kindDenseGraph:
 		if h.edges != 0 {
 			return header{}, fmt.Errorf("invalid binary input: dense input with %d edges; want 0", h.edges)
 		}
-		if h.rows == 0 || h.cols == 0 {
-			return header{}, errors.New("empty matrix")
+	case kindQAP:
+		if h.edges != 2 && h.edges != 3 {
+			return header{}, fmt.Errorf("invalid binary input: %d matrices; want 2 or 3", h.edges)
 		}
+	default:
+		return h, nil
+	}
+	if h.rows == 0 || h.cols == 0 {
+		return header{}, errors.New("empty matrix")
 	}
 	return h, nil
 }
@@ -167,6 +193,18 @@ func (b *binaryReader) next(n int) ([]byte, error) {
 		return nil, truncated(err)
 	}
 	return buf, nil
+}
+
+func (b *binaryReader) matrix(rows, cols int) ([][]int64, error) {
+	m := make([][]int64, 0, min(rows, chunk))
+	for range rows {
+		row, err := b.ints(cols)
+		if err != nil {
+			return nil, err
+		}
+		m = append(m, row)
+	}
+	return m, nil
 }
 
 func (b *binaryReader) ints(n int) ([]int64, error) {

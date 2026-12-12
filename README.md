@@ -28,23 +28,25 @@ possible in a bipartite graph, no two of which share a vertex.
 
 ## Quick Start: CLI
 
-There is one binary per solver: `lsap`, `mcm`, `lbap` and `klsap`. Install them
-using Go.
+There is one binary per solver: `lsap`, `mcm`, `lbap`, `klsap` and `qap`. Install
+them using Go.
 
 ```bash
 go install github.com/ryanjoneil/ap/cmd/lsap@latest
 go install github.com/ryanjoneil/ap/cmd/mcm@latest
 go install github.com/ryanjoneil/ap/cmd/lbap@latest
 go install github.com/ryanjoneil/ap/cmd/klsap@latest
+go install github.com/ryanjoneil/ap/cmd/qap@latest
 ```
 
 All of them read one JSON value from standard input and write one JSON object to
 standard output. A top-level array is dense input, and a top-level object is
-sparse input. The output always has a `"status"` of `"optimal"` or
-`"infeasible"`, and both exit 0. Invalid input or a bad flag writes
+sparse input, except for `qap`, whose input is always an object. The output always
+has a `"status"` of `"optimal"` or `"infeasible"`, or, from `qap` only,
+`"feasible"`, and all of them exit 0. Invalid input or a bad flag writes
 `<binary>: <message>` to standard error, writes nothing to standard output and
-exits 1. `lsap` and `klsap` do the same but exit 3 if solving would overflow
-64-bit integers.
+exits 1. `lsap`, `klsap` and `qap` do the same but exit 3 if solving would
+overflow 64-bit integers.
 
 Programs can send a [binary format](#binary-input) instead of JSON, which is
 much faster for large dense problems.
@@ -315,6 +317,78 @@ Flags:
     	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
 ```
 
+### `qap`
+
+`qap` reads two square matrices, the flow `a` between facilities and the distance
+`b` between locations, and optionally a matrix `c` of placement costs. It looks
+for the permutation that minimizes the total flow times distance plus placement
+costs.
+
+```bash
+cat <<EOF | qap
+{
+    "a": [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]],
+    "b": [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
+}
+EOF
+```
+
+```json
+{"status":"optimal","cost":36,"bound":36,"permutation":[0,1,2,3]}
+```
+
+This problem is far harder than the others, and proving optimality is practical
+only for small ones, of size 15 or so. When the `-time` limit ends the proof, the
+status is `"feasible"`, and the optimal cost is between `"bound"` and `"cost"`.
+
+```bash
+qap -h
+```
+
+```text
+qap solves quadratic assignment problems. Given square matrices a (the flow
+between facilities), b (the distance between locations) and optionally c (the
+cost of placing a facility at a location), it finds the permutation p that
+minimizes the sum of a[i][k]*b[p[i]][p[k]] over all i and k, plus the sum of
+c[i][p[i]] over all i.
+
+Input is a JSON object {"a": [[...]], "b": [[...]], "c": [[...]]}. Numbers must
+be integers unless -scale s is given, which multiplies a and b by s and c by s*s
+and rounds them to integers. The reported cost and bound are divided by s*s.
+
+It first looks for a good solution with a tabu search, then for a proof that it
+or a better one is optimal, which is practical only for small problems. The
+output has a "status" of "optimal", or "feasible" if the time limit ended the
+proof. No solution costs less than "bound".
+
+Usage:
+
+qap < input.json -time 1m > output.json
+
+cat <<EOF | qap | jq
+{
+	"a": [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]],
+	"b": [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
+}
+EOF
+
+Flags:
+  -cycles
+    	output cyclic assignment form
+  -heuristic
+    	run only the tabu search, without trying to prove optimality
+  -iterations int
+    	iterations of the tabu search (default 10000)
+  -matrix
+    	output matrix assignment form
+  -scale s
+    	multiply costs by s and round them to integers, to accept non-integer costs (0, the default, means off)
+  -seed uint
+    	random seed of the tabu search
+  -time duration
+    	time limit for proving optimality, after the tabu search (0 means none) (default 10s)
+```
+
 ### Binary input
 
 Every binary also reads a binary format, recognized by its first byte. Output is
@@ -324,14 +398,18 @@ still JSON. All values are little-endian.
 |---|---|
 | 0-3 | `0x00 'A' 'P' 'B'` |
 | 4-5 | version, `uint16`: 1 |
-| 6-7 | kind, `uint16`: 1 dense costs, 2 sparse costs, 3 dense graph, 4 sparse graph |
+| 6-7 | kind, `uint16`: 1 dense costs, 2 sparse costs, 3 dense graph, 4 sparse graph, 5 quadratic assignment |
 | 8-31 | rows, columns and edges, `uint64` each; edges is 0 for a dense problem |
 | 32- | the problem |
 
 A dense problem is its entries row by row: `int64` costs, or one byte, 0 or 1,
 per entry of a graph. A sparse problem is every edge's row, then every edge's
-column, then, for costs, every edge's cost, all `int64`. `mcm` reads graphs and
-the others read costs. Costs are integers, so `-scale` isn't allowed.
+column, then, for costs, every edge's cost, all `int64`. `mcm` reads graphs,
+`qap` reads kind 5, and the others read costs. Costs are integers, so `-scale`
+isn't allowed.
+
+For kind 5, the problem is the matrices `a`, `b` and optionally `c`, each stored
+as dense costs, and the edges field is their number, 2 or 3.
 
 ## Quick Start: Packages
 
@@ -573,8 +651,6 @@ called repeatedly with different seeds, and keeps the best solution.
 p = q.Search(100_000, 1)
 fmt.Println(p, q.Cost())
 ```
-
-There is no `qap` binary yet.
 
 ## Python
 

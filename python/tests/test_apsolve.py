@@ -270,3 +270,85 @@ def test_crashed_binary(monkeypatch, tmp_path):
     with pytest.raises(ap.APError, match="boom") as e:
         ap.lsap(np.ones((300, 300), int))  # More than a pipe buffer.
     assert not isinstance(e.value, ValueError)
+
+
+def qap_cost(a, b, c, p):
+    n = len(p)
+    linear = 0 if c is None else c[np.arange(n), p].sum()
+    return (a * b[np.ix_(p, p)]).sum() + linear
+
+
+def test_qap_brute_force():
+    rng = np.random.default_rng(5)
+    for n in (1, 2, 4, 6):
+        for low in (0, -9):
+            a, b, c = (rng.integers(low, 10, (n, n)) for _ in range(3))
+            for linear in (None, c):
+                best = min(
+                    qap_cost(a, b, linear, list(p))
+                    for p in itertools.permutations(range(n))
+                )
+                for limit in (10, None):
+                    r = ap.qap(a, b, linear, time_limit=limit)
+                    assert r.cost == r.bound == best and r.optimal
+                    assert qap_cost(a, b, linear, r.permutation) == best
+
+
+def test_qap_stopped():
+    rng = np.random.default_rng(6)
+    a, b = rng.integers(0, 100, (2, 30, 30))
+    r = ap.qap(a, b, iterations=100, time_limit=0.05)
+    assert 0 < r.bound < r.cost == qap_cost(a, b, None, r.permutation)
+    assert not r.optimal
+    h = ap.qap(a, b, iterations=100, heuristic=True)
+    assert h.cost == qap_cost(a, b, None, h.permutation) and not h.optimal
+    same = ap.qap(a, b, iterations=100, heuristic=True)
+    assert h.permutation.tolist() == same.permutation.tolist()
+    other = ap.qap(a, b, iterations=100, heuristic=True, seed=2**64 - 1)
+    assert h.permutation.tolist() != other.permutation.tolist()
+
+
+def test_qap_scale_matches_the_cli():
+    rng = np.random.default_rng(7)
+    a, b, c = (rng.normal(0, 3, (5, 5)).round(2) for _ in range(3))
+    for scale in (1, 10, 100 / 3):
+        cli = json.loads(
+            subprocess.run(
+                [_run._BIN / "qap", f"-scale={float(scale)!r}"],
+                input=json.dumps({"a": a.tolist(), "b": b.tolist(), "c": c.tolist()}),
+                capture_output=True,
+                check=True,
+                text=True,
+            ).stdout
+        )
+        r = ap.qap(a, b, c, scale=scale)
+        assert (r.cost, r.bound) == (cli["cost"], cli["bound"])
+        assert r.permutation.tolist() == cli["permutation"]
+    assert isinstance(ap.qap([[1.0]], [[2.0]], scale=10).cost, float)
+
+
+def test_qap_invalid():
+    ok = [[0, 1], [1, 0]]
+    for args, match in (
+        (([[1, 2]], ok), "a must be 1x1, not 1x2"),
+        ((ok, [[1]]), "b must be 2x2"),
+        ((ok, ok, [[1]]), "c must be 2x2"),
+        ((ok, [[0.5, 0], [0, 0]]), "b: .*scale"),
+        ((ok, None), "b: .*2-D"),
+        ((ok, sp.coo_array(ok)), "b must be a dense"),
+        (([[2**40]], [[2**40]]), "too large"),
+    ):
+        with pytest.raises(ap.InvalidProblemError, match=match):
+            ap.qap(*args)
+    for kwargs, match in (
+        ({"iterations": -1}, "iterations"),
+        ({"seed": -1}, "seed"),
+        ({"seed": 2**64}, "seed"),
+        ({"time_limit": 0}, "time_limit"),
+        ({"time_limit": float("inf")}, "time_limit"),
+        ({"scale": 0}, "scale"),
+        ({"scale": 1e200}, "scale"),
+    ):
+        with pytest.raises(ap.InvalidProblemError, match=match):
+            ap.qap(ok, ok, **kwargs)
+    ap.qap(ok, ok, time_limit=1e300)

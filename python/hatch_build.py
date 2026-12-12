@@ -13,7 +13,7 @@ from typing import Any
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 
-SOLVERS = ("klsap", "lbap", "lsap", "mcm")
+SOLVERS = ("klsap", "lbap", "lsap", "mcm", "qap")
 
 # Binaries are built without cgo, so on Linux they're static and run on any libc.
 # Go 1.27 needs macOS 13.

@@ -119,3 +119,38 @@ func TestReadBinaryErrors(t *testing.T) {
 		t.Errorf("scale: got error %v; want one about -scale", err)
 	}
 }
+
+func TestReadQAPBinary(t *testing.T) {
+	a, b, c := []int64{1, 2, 3, 4}, []int64{5, 6, 7, -8}, []int64{9, 0, 1, 2}
+	want := QAP{A: [][]int64{{1, 2}, {3, 4}}, B: [][]int64{{5, 6}, {7, -8}}}
+	got, err := ReadQAP(strings.NewReader(bin(1, 5, 2, 2, 2, a, b)), 0)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, %v; want %v", got, err, want)
+	}
+	want.C = [][]int64{{9, 0}, {1, 2}}
+	got, err = ReadQAP(strings.NewReader(bin(1, 5, 2, 2, 3, a, b, c)), 0)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("with c: got %v, %v; want %v", got, err, want)
+	}
+
+	for _, tt := range []struct {
+		name, input string
+		scale       float64
+		want        string
+	}{
+		{"one matrix", bin(1, 5, 2, 2, 1, a), 0, "2 or 3"},
+		{"four matrices", bin(1, 5, 2, 2, 4, a, a, a, a), 0, "2 or 3"},
+		{"missing matrix", bin(1, 5, 2, 2, 3, a, b), 0, "truncated"},
+		{"trailing matrix", bin(1, 5, 2, 2, 2, a, b, c), 0, "trailing"},
+		{"empty", bin(1, 5, 0, 0, 2), 0, "empty"},
+		{"costs", bin(1, 1, 2, 2, 0, a), 0, "kind 1"},
+		{"scale", bin(1, 5, 2, 2, 2, a, b), 10, "-scale"},
+	} {
+		if _, err := ReadQAP(strings.NewReader(tt.input), tt.scale); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got error %v; want one containing %q", tt.name, err, tt.want)
+		}
+	}
+	if _, err := ReadCosts(strings.NewReader(bin(1, 5, 2, 2, 2, a, b)), 0); err == nil {
+		t.Error("ReadCosts accepted a quadratic assignment problem")
+	}
+}
