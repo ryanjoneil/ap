@@ -73,3 +73,14 @@ To compare two versions, save each one's output and run
     # change the code
     go test -run '^$' -bench . -count 10 ./lsap > new.txt
     go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261117185222-4febdb082b2c old.txt new.txt
+
+### Small differences
+
+The same code can run a few percent faster or slower depending on where the linker
+places it, and repeating a run doesn't show that. Before trusting a difference below
+about 5%, build each version with several random orders of its functions, and compare
+the averages over the builds:
+
+    go test -c -ldflags=-randlayout=1 -o new-1.test ./qap
+    # and so on for other seeds, and for the old version
+    ./new-1.test -test.run '^$' -test.bench Assign
