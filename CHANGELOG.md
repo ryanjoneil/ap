@@ -17,6 +17,8 @@ New:
 Changed:
 
 * #59: `qap`'s `Assign` allocates far less memory. Its results are the same.
+* #76: `qap`'s tabu search is now checked against Taillard's paper. Only its
+  comments changed.
 
 ## v0.7.0
 

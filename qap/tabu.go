@@ -42,9 +42,9 @@ func (q *QAP[T]) search(ctx context.Context, iterations int, seed uint64) {
 // solution worse. To keep the search from going back, a facility may not return
 // to a location it just left for a random number of iterations.
 //
-// Taillard's paper wasn't available to check. The rules and parameters are as
-// G. Paul restates them (see the package documentation), except where a comment
-// says otherwise.
+// The rules and parameters are Taillard's, checked against his paper, except
+// where a comment says otherwise. Where the paper leaves a choice to the user,
+// they are as G. Paul restates them (see the package documentation).
 type tabu[T ap.Integer] struct {
 	q    *QAP[T]
 	rng  *rand.Rand
@@ -62,8 +62,12 @@ type tabu[T ap.Integer] struct {
 
 	// A swap whose placements have both been eligible for more than aspiration
 	// iterations is preferred, which drives the search to new solutions.
-	// It is 2n², which also did as well as other multiples of n² from 1 to 10 on
-	// QAPLIB instances.
+	// It is 2n², as Paul gives it, which also did as well as other multiples of
+	// n² from 1 to 10 on QAPLIB instances. Taillard (§3.3 and Table 3) instead
+	// tunes it for each instance: not used on regular ones, 400 for Elshafei's,
+	// and 3,000 to 10,000 for big ones. He also counts from a placement's last
+	// use, where we count from when it stops being forbidden, about n
+	// iterations later.
 	aspiration int
 
 	fromA, toA, fromB, toB []T // Scratch space for update.
@@ -110,8 +114,9 @@ func (s *tabu[T]) step() {
 }
 
 // tenure returns how long to forbid a placement: a random number of iterations
-// between 0.9n and 1.1n. Drawing it anew for every placement is our choice; the
-// book says only that it is updated frequently.
+// from ⌊0.9n⌋ to ⌈1.1n⌉, as in Taillard (§3.4). He draws one list size for all
+// placements and draws again about every 2⌈1.1n⌉ iterations. Drawing it anew
+// for every placement is our choice.
 func (s *tabu[T]) tenure() int {
 	lo, hi := 9*s.q.n/10, (11*s.q.n+9)/10
 	return lo + s.rng.IntN(hi-lo+1)
