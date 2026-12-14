@@ -59,21 +59,38 @@ func (x *node[T]) before(y *node[T]) bool {
 //     (i_h, p(i_h)) in it after each child leaves nd.p optimal, so it needs no
 //     re-solve. nd is never offered again, so its solver is free to change.
 func (a *KLSAP[T]) split(nd *node[T]) error {
+	if workers := min(a.workers, len(nd.free)-1); workers > 1 {
+		return a.splitParallel(nd, workers)
+	}
 	w := nd.a
 	for h, i := range nd.free[:len(nd.free)-1] {
-		child := w.Copy()
-		child.Fix(i, nd.p[i], false)
-		p, err := child.Assign()
-		switch {
-		case errors.Is(err, ap.ErrInfeasible):
-		case err != nil:
+		child, err := nd.solve(w.Copy(), h)
+		if err != nil {
 			return err
-		default:
-			a.offer(&node[T]{a: child, p: p, cost: child.Cost(), free: nd.free[h:]})
+		}
+		if child != nil {
+			a.offer(child)
 		}
 		w.Fix(i, nd.p[i], true)
 	}
 	return nil
+}
+
+// solve makes child, a copy of nd's solver that requires nd's edges in its first
+// h free rows, into nd's child h, and solves it. It returns nil if the child is
+// infeasible. It only reads nd.p and nd.free, so several goroutines may call it
+// at once for different children.
+func (nd *node[T]) solve(child *lsap.LSAP[T], h int) (*node[T], error) {
+	i := nd.free[h]
+	child.Fix(i, nd.p[i], false)
+	p, err := child.Assign()
+	if errors.Is(err, ap.ErrInfeasible) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &node[T]{a: child, p: p, cost: child.Cost(), free: nd.free[h:]}, nil
 }
 
 // offer adds nd to the queue, keeping at most k − r nodes, where r is the

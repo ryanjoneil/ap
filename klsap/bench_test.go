@@ -125,3 +125,23 @@ func BenchmarkSparse(b *testing.B) {
 		}
 	})
 }
+
+// BenchmarkWorkers ranks as BenchmarkLargeDense does, with different numbers of
+// workers. It is opt-in, since it uses many cores; see [instances.LargeEnv].
+func BenchmarkWorkers(b *testing.B) {
+	instances.SkipUnlessLarge(b)
+	const n, k = 1000, 100
+	c := instances.Dense(n, instances.Uniform(benchRNG(), benchK))
+	for _, workers := range []int{1, 2, 4, 8, 16} {
+		b.Run(fmt.Sprintf("n=%d/k=%d/workers=%d", n, k, workers), func(b *testing.B) {
+			for b.Loop() {
+				a, err := klsap.New(c, k)
+				if err != nil {
+					b.Fatal(err)
+				}
+				a.SetWorkers(workers)
+				rankAll(b, a, k)
+			}
+		})
+	}
+}

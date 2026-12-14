@@ -16,8 +16,8 @@ import (
 // A QAP always holds a solution, the best found so far, and a lower bound on
 // the optimal cost. Both only ever improve.
 //
-// A QAP is not safe for concurrent use. To work in parallel, give each
-// goroutine its own Copy.
+// A QAP is not safe for concurrent use. Give each goroutine its own Copy, or let
+// Assign and Search use several goroutines themselves; see SetWorkers.
 type QAP[T ap.Integer] struct {
 	n       int
 	a, b, c []T // Row by row; never modified, so copies share them.
@@ -28,6 +28,7 @@ type QAP[T ap.Integer] struct {
 	bound T // Lower bound on the optimal cost.
 
 	searched bool // Whether a tabu search has finished.
+	workers  int  // How many goroutines to use.
 }
 
 // New returns a solver for the problem of minimizing
@@ -49,7 +50,7 @@ func New[T ap.Integer](a, b, c [][]T) (*QAP[T], error) {
 	if n == 0 {
 		return nil, errors.New("qap: empty matrix")
 	}
-	q := &QAP[T]{n: n, step: 1}
+	q := &QAP[T]{n: n, step: 1, workers: 1}
 	var err error
 	if q.a, err = flatten("a", a, n); err != nil {
 		return nil, err
@@ -103,9 +104,8 @@ func (q *QAP[T]) Assign(ctx context.Context) (ap.Permutation, error) {
 		q.search(ctx, 100*q.n, 0)
 	}
 	if !q.Optimal() {
-		s := newSearch(q)
-		err := s.run(ctx)
-		q.bound = max(q.bound, min(s.open, q.cost))
+		open, err := newPool(q).run(ctx)
+		q.bound = max(q.bound, min(open, q.cost))
 		if errors.Is(err, ap.ErrOverflow) {
 			return nil, err
 		}
@@ -128,7 +128,7 @@ func (q *QAP[T]) Bound() T { return q.bound }
 func (q *QAP[T]) Optimal() bool { return q.bound == q.cost }
 
 // Copy returns an independent solver for the same problem, with the same best
-// permutation and bound.
+// permutation, bound and number of workers.
 func (q *QAP[T]) Copy() *QAP[T] {
 	c := *q
 	c.best = slices.Clone(q.best)

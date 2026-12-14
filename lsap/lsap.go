@@ -59,24 +59,44 @@ type kernel[T ap.Integer] interface {
 // happen for smaller costs too. Use a wider T in that case. To keep a solver
 // to fall back on, call Copy before Assign or Fix.
 func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
+	a := new(LSAP[T])
+	if err := a.Reset(costs); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// Reset replaces the problem with the square cost matrix costs, as if the solver
+// had just been returned by New(costs): fixes, the current solution and any
+// overflow are gone. It returns an error for the same costs as [New], and then
+// leaves the solver as it was.
+//
+// Reset reuses the solver's memory where it can, so solving many small problems
+// with one solver is faster than calling New for each. A solver created with
+// [NewSparse] becomes a dense one. Copies made earlier are unaffected.
+func (a *LSAP[T]) Reset(costs [][]T) error {
 	n := len(costs)
 	if n == 0 {
-		return nil, errors.New("lsap: empty cost matrix")
+		return errors.New("lsap: empty cost matrix")
 	}
 	for u, row := range costs {
 		if len(row) != n {
-			return nil, fmt.Errorf(
+			return fmt.Errorf(
 				"lsap: cost matrix not square: row %d has %d costs; want %d",
 				u, len(row), n,
 			)
 		}
 	}
 
-	d, err := newDense(costs)
-	if err != nil {
-		return nil, err
+	d, ok := a.k.(*dense[T])
+	if !ok {
+		d = new(dense[T])
 	}
-	return &LSAP[T]{k: d}, nil
+	if err := d.reset(costs); err != nil {
+		return err
+	}
+	a.k = d
+	return nil
 }
 
 // NewSparse returns a solver for the n×n assignment problem whose allowed

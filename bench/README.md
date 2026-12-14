@@ -31,6 +31,18 @@ outside the timed loop. `lsap` benchmarks time `New` or `NewSparse` plus
 benchmarks also report `held-B/subproblem`, the live heap each waiting
 subproblem holds.
 
+## Workers
+
+`BenchmarkWorkers...` in `klsap` and `qap` time the same work with 1 to 16 workers.
+They use that many cores, so they need `AP_BENCH_LARGE`, and those in `qap` also need
+`AP_QAPLIB` (see below). They mean little unless the machine is otherwise idle:
+
+    AP_BENCH_LARGE=1 AP_QAPLIB=/path/to/qaplib go test -p 1 -run '^$' -bench Workers -benchtime 1x -count 5 -timeout 0 ./klsap ./qap
+
+- `klsap`'s `BenchmarkWorkers`: the k = 100 best assignments for n = 1,000.
+- `qap`'s `BenchmarkWorkersAssign`: `nug16b`, `tai17a` and `scr20`.
+- `qap`'s `BenchmarkWorkersSearch`: `tai40a` and `tai100a`, with eight seeds.
+
 ## QAPLIB
 
 `qap` also has benchmarks on instances of QAPLIB, a library of quadratic
@@ -61,3 +73,14 @@ To compare two versions, save each one's output and run
     # change the code
     go test -run '^$' -bench . -count 10 ./lsap > new.txt
     go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261117185222-4febdb082b2c old.txt new.txt
+
+### Small differences
+
+The same code can run a few percent faster or slower depending on where the linker
+places it, and repeating a run doesn't show that. Before trusting a difference below
+about 5%, build each version with several random orders of its functions, and compare
+the averages over the builds:
+
+    go test -c -ldflags=-randlayout=1 -o new-1.test ./qap
+    # and so on for other seeds, and for the old version
+    ./new-1.test -test.run '^$' -test.bench Assign

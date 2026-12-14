@@ -59,6 +59,15 @@ r = ap.qap(flow, distance)
 print(r.cost, r.permutation, r.optimal)  # 36 [0 1 2 3] True
 ```
 
+`qap` and `klsap` use one thread by default. Pass `workers` to use more, or
+`workers=0` for one for every core. For `qap`, `starts` runs several tabu searches
+and keeps the best solution, which helps on problems too large to solve exactly.
+
+```python
+r = ap.qap(flow, distance, starts=8, workers=4)
+print(r.cost, r.optimal)  # 36 True
+```
+
 The solvers work on 64-bit integers. For fractional costs, pass `scale`, which
 multiplies each cost and rounds it; results are divided by it again. For `qap`,
 it multiplies `a` and `b`, and its square multiplies `c`.

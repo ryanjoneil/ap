@@ -131,3 +131,52 @@ gap is only known here because QAPLIB lists the best known cost.
 other work. The weak spots are `chr25a`, which `Assign` solves in 1.6 s, and the
 uniformly random `tai40a`, `tai60a` and `tai100a`. A better heuristic has to beat these
 numbers.
+
+## Workers (speedup over one worker)
+
+Date: 2026-12-12. Code: `v0.8` at b3d9456. Same machine and Go version as for QAPLIB,
+with 16 cores. Each run started only after other work had used less than 1.5 cores for
+20 seconds, and was repeated if other work used more than 2 cores for several seconds.
+The command is in [README.md](README.md#workers), but each case ran on its own, with
+`-count 1` and at low priority (`nice -n 10`).
+
+Each time is the median of two runs, or of three for one worker on `nug16b` and
+`tai17a`. A third round was planned, but the machine was needed for other work. The
+runs of a case were within 1% of each other for 1 to 2 workers, 2% for 4, 7% for 8 and
+5% for 16.
+
+| benchmark | 1 worker (s) | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| `qap` `Assign`, nug16b | 6.69 | 1.99 | 3.90 | 7.35 | 10.80 |
+| `qap` `Assign`, tai17a | 69.59 | 1.99 | 3.91 | 7.26 | 11.28 |
+| `qap` `Assign`, scr20 | 19.11 | 2.00 | 3.94 | 7.10 | 10.04 |
+| `qap` `Search`, tai40a, 8 seeds | 0.93 | 1.99 | 3.81 | 7.16 | 7.95 |
+| `qap` `Search`, tai100a, 8 seeds | 6.00 | 1.99 | 3.96 | 7.73 | 7.58 |
+| `klsap`, n = 1,000, k = 100 | 60.86 | 1.98 | 3.80 | 7.05 | 10.66 |
+
+The design asked for a speedup with 8 workers of at least 5 for `Assign`, 6 for
+`Search` and 4 for `klsap`, so all three stay. `Search` runs one search per seed, so
+with 8 seeds it can't use more than 8 workers.
+
+### One worker against the versions before
+
+The design also asks that one worker is within 2% of the version without workers.
+Each version was built with 12 random orders of its functions, as described in
+[README.md](README.md#small-differences). Each time is the mean over those builds, of
+the median of 2 runs, or 3 for `nug14` and `nug15`. All ran on one core, while other
+jobs used other cores.
+
+| benchmark | before | time before (ms) | v0.8 at 5d77aff (ms) | change | margin (2 s.e.) |
+|---|---|---|---|---|---|
+| `qap` `Assign`, nug14 | cd4e8c4 | 265.9 | 265.6 | −0.1% | 0.8% |
+| `qap` `Assign`, nug15 | cd4e8c4 | 1,405.0 | 1,403.4 | −0.1% | 0.7% |
+| `qap` `Assign`, had16 | cd4e8c4 | 4,392 | 4,372 | −0.5% | 1.3% |
+| `qap` `Search`, n = 25 | ee1fa87 | 4.9 | 4.9 | +0.3% | 1.8% |
+| `qap` `Search`, n = 100 | ee1fa87 | 78.4 | 78.7 | +0.3% | 1.0% |
+| `klsap`, n = 100, k = 100 | e48c945 | 118.0 | 118.1 | +0.1% | 1.6% |
+| `klsap`, n = 1,000, k = 10 | e48c945 | 6,461 | 6,486 | +0.4% | 1.4% |
+
+No difference is larger than its margin. An earlier comparison used one build of each
+version and found `Assign` 1.3% to 2.6% slower in 7 runs of 4 instances. That came
+from where the linker happened to place the code: the builds of a single version differ
+by about 3% on `nug14` and `nug15`.
