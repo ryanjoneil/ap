@@ -60,7 +60,11 @@ func TestWorkers(t *testing.T) {
 	}
 
 	code, out, errOut := runString([]string{"-k", "1", "-workers", "-1"}, in)
-	if code != 1 || out != "" || errOut != "klsap: -workers must not be negative\n" {
+	if code != 1 || out != "" || errOut != "klsap: -workers must be from 0 to 1000000\n" {
+		t.Errorf("%d %q %q", code, out, errOut)
+	}
+	code, out, errOut = runString([]string{"-k", "1", "-workers", "1000001"}, in)
+	if code != 1 || out != "" || errOut != "klsap: -workers must be from 0 to 1000000\n" {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }

@@ -9,7 +9,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -43,15 +42,19 @@ func ScaleFlag(fs *flag.FlagSet) *float64 {
 }
 
 // WorkersFlag registers the -workers flag on fs and returns a pointer to its
-// value. The caller rejects a negative value with CheckWorkers.
+// value. The caller rejects a value out of range with CheckWorkers.
 func WorkersFlag(fs *flag.FlagSet) *int {
 	return fs.Int("workers", 1, "solve with up to `n` threads at once (0 means one for every core)")
 }
 
+// MaxWorkers is the largest value of -workers, which keeps a mistyped value from
+// using up the memory.
+const MaxWorkers = 1_000_000
+
 // CheckWorkers returns an error if n isn't a valid value for -workers.
 func CheckWorkers(n int) error {
-	if n < 0 {
-		return errors.New("-workers must not be negative")
+	if n < 0 || n > MaxWorkers {
+		return fmt.Errorf("-workers must be from 0 to %d", MaxWorkers)
 	}
 	return nil
 }

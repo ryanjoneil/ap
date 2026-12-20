@@ -119,9 +119,9 @@ def klsap(
     """Rank the k cheapest perfect assignments, in nondecreasing order of cost.
 
     Returns every assignment if there are fewer than k, so the list is empty if
-    the problem is infeasible. Up to `workers` threads solve at once, or one for
-    every core if it is 0, with the same result. The other arguments and errors are
-    those of `lsap`.
+    the problem is infeasible. Up to `workers` threads, at most 1,000,000, solve at
+    once, or one for every core if it is 0, with the same result. The other
+    arguments and errors are those of `lsap`.
     """
     k = operator.index(k)
     if k < 1:
@@ -186,7 +186,8 @@ def qap(
             None means no limit, which can take years.
         scale: Multiply a and b by this, and c by its square, and round them to
             integers, to accept fractional values. Results are scaled back.
-        workers: How many threads may solve at once, or 0 for one for every core.
+        workers: How many threads may solve at once, at most 1,000,000, or 0 for
+            one for every core.
             Both the tabu searches and the exact search use them. The cost proven
             optimal is the same for any number, but with more than one, the
             permutation may be a different optimal one each time.
@@ -226,8 +227,8 @@ def qap(
 
 def _workers(workers: int) -> str:
     workers = operator.index(workers)
-    if workers < 0:
-        raise InvalidProblemError(f"workers must not be negative: {workers}")
+    if not 0 <= workers <= 1_000_000:
+        raise InvalidProblemError(f"workers must be from 0 to 1,000,000, not {workers}")
     return f"-workers={workers}"
 
 

@@ -21,6 +21,9 @@ Changed:
   comments changed.
 * #79: `apsolve.lsap` returns the dual prices `u` and `v` by default. Pass
   `duals=False` to leave them out. Reduced costs are still off by default.
+* #81: `qap`'s `Assign` and `Search` run no more goroutines at once than
+  `GOMAXPROCS`, however many workers are allowed, and `-workers` and `workers=`
+  accept at most 1,000,000. A huge value used up the memory.
 
 ## v0.7.0
 
