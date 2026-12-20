@@ -69,7 +69,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	matrix := fs.Bool("matrix", false, "output matrix assignment form")
 	scale := cli.ScaleFlag(fs)
 	seed := fs.Uint64("seed", 0, "random seed of the tabu search")
-	starts := fs.Int("starts", 1, "run a tabu search for each of `s` seeds, from -seed up, and keep the best solution")
+	starts := fs.Int("starts", 1, "run a tabu search for each of `s` seeds, from -seed up (0 follows the largest), and keep the best solution")
 	limit := fs.Duration("time", 10*time.Second, "time limit for proving optimality, after the tabu search (0 means none)")
 	workers := cli.WorkersFlag(fs)
 	fs.Usage = func() {

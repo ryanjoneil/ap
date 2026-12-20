@@ -400,7 +400,7 @@ Flags:
   -seed uint
     	random seed of the tabu search
   -starts s
-    	run a tabu search for each of s seeds, from -seed up, and keep the best solution (default 1)
+    	run a tabu search for each of s seeds, from -seed up (0 follows the largest), and keep the best solution (default 1)
   -time duration
     	time limit for proving optimality, after the tabu search (0 means none) (default 10s)
   -workers n
@@ -785,6 +785,11 @@ C.R. Pedersen, L.R. Nielsen, and K.A. Andersen.
 "A note on ranking assignments using reoptimization."
 Technical Report 2005/2, Department of Mathematical Sciences,
 University of Aarhus (2005).
+
+Christian Roed Pedersen, Lars Relund Nielsen, and Kim Allan Andersen.
+"An algorithm for ranking assignments using reoptimization."
+Computers & Operations Research 35 (2008): 3714-3726.
+Erratum: Computers & Operations Research 37 (2010): 426-427.
 
 E.D. Taillard.
 "Robust taboo search for the quadratic assignment problem."
