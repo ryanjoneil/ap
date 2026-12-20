@@ -45,7 +45,7 @@ func TestSparseRC(t *testing.T) {
 
 func TestDual(t *testing.T) {
 	code, out, _ := runString([]string{"-dual"}, `[[10,15,12],[51,75,23],[11,91,10]]`)
-	if code != 0 || !strings.Contains(out, `"dual":{"u":[0,14,1],"v":[10,15,9]}`) {
+	if code != 0 || !strings.Contains(out, `"dual":{"u":[0,41,28],"v":[-17,15,-18]}`) {
 		t.Errorf("%d %q", code, out)
 	}
 }

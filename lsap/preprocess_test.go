@@ -148,3 +148,89 @@ func checkPreprocessed[T ap.Integer](t *testing.T, name string, a *sparse[T]) {
 		}
 	}
 }
+
+// TestDensePreprocessingBookExample is TestSparsePreprocessingBookExample for
+// the dense kernel.
+func TestDensePreprocessingBookExample(t *testing.T) {
+	a := new(dense[int64])
+	if err := a.reset(bookExample); err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{1, 2, 0, 3}; !slices.Equal(a.f, want) {
+		t.Errorf("f = %v; want %v", a.f, want)
+	}
+	if want := []int64{-4, 1, 2, 4}; !slices.Equal(a.v, want) {
+		t.Errorf("v = %v; want %v", a.v, want)
+	}
+	if want := []int64{8, 5, 5, 0}; !slices.Equal(a.u, want) {
+		t.Errorf("u = %v; want %v", a.u, want)
+	}
+	checkDensePreprocessed(t, "book example", a)
+}
+
+// TestDensePreprocessingInvariants is TestSparsePreprocessingInvariants and
+// TestSparsePreprocessingFallback for the dense kernel, on int8 so that some
+// trials fall back to three edge preprocessing.
+func TestDensePreprocessingInvariants(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 5))
+	fellBack := 0
+	for trial := range 3000 {
+		n := 1 + rng.IntN(6)
+		k := int64(1 + rng.IntN(20))
+		c := make([][]int8, n)
+		for i := range c {
+			c[i] = make([]int8, n)
+			for j := range c[i] {
+				c[i][j] = int8(rng.Int64N(2*k+1) - k)
+			}
+		}
+		a := new(dense[int8])
+		if err := a.reset(c); err != nil {
+			continue // M doesn't fit in int8.
+		}
+		if a.overflow {
+			continue
+		}
+		checkDensePreprocessed(t, fmt.Sprintf("trial %d", trial), a)
+
+		b := new(dense[int8])
+		_ = b.reset(c)
+		for i := range n {
+			b.u[i], b.v[i], b.f[i], b.fBar[i] = 0, 0, -1, -1
+		}
+		if !b.preprocess() {
+			fellBack++
+		}
+	}
+	if fellBack == 0 {
+		t.Error("no trial fell back to three edge preprocessing")
+	}
+}
+
+// checkDensePreprocessed is checkPreprocessed for the dense kernel.
+func checkDensePreprocessed[T ap.Integer](t *testing.T, name string, a *dense[T]) {
+	t.Helper()
+	for i := range a.n {
+		if !a.inMargin(a.u[i]) || !a.inMargin(a.v[i]) {
+			t.Fatalf("%s: u[%d] = %d or v[%d] = %d is outside the margin %d", name, i, a.u[i], i, a.v[i], a.b)
+		}
+		for j := range a.n {
+			if rc := a.a[i][j] - a.u[i] - a.v[j]; rc < 0 {
+				t.Fatalf("%s: edge (%d, %d) has reduced cost %d", name, i, j, rc)
+			}
+		}
+		if j := a.f[i]; j >= 0 {
+			if a.fBar[j] != i {
+				t.Fatalf("%s: row %d has column %d, which has row %d", name, i, j, a.fBar[j])
+			}
+			if rc := a.a[i][j] - a.u[i] - a.v[j]; rc != 0 {
+				t.Fatalf("%s: assigned edge (%d, %d) has reduced cost %d", name, i, j, rc)
+			}
+		}
+	}
+	for j, i := range a.fBar {
+		if i >= 0 && a.f[i] != j {
+			t.Fatalf("%s: column %d has row %d, which has column %d", name, j, i, a.f[i])
+		}
+	}
+}

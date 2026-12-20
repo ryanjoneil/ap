@@ -10,8 +10,13 @@ import (
 
 // dense is the kernel for a complete cost matrix. It is a port of the Fortran
 // code APC of Carpaneto, Martello and Toth (1988): Lawler's O(n³) Hungarian
-// algorithm (book §4.2.2, Algorithms 4.4 and 4.5), initialized with three edge
-// preprocessing (book §4.4.4, Algorithm 4.11). See initialize.go and solve.go.
+// algorithm (book §4.2.2, Algorithms 4.4 and 4.5). APC initializes it with
+// three edge preprocessing (book §4.4.4, Algorithm 4.11).
+//
+// Departure from the source: it is initialized instead with Jonker and
+// Volgenant's preprocessing (book §4.4.4, Algorithms 4.12 and 4.13), then the
+// second phase of Algorithm 4.11, falling back to Algorithm 4.11 alone. See
+// initialize.go and solve.go.
 //
 // Departure from the source: APC solves a single problem. Here an edge can be
 // removed after solving by setting its cost to the big-M value m, and the
