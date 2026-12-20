@@ -12,7 +12,8 @@ import (
 // Create one with [New] for a complete cost matrix, or with [NewSparse] for a
 // sparse edge list, then call Next once for each assignment.
 //
-// A KLSAP is not safe for concurrent use.
+// A KLSAP is not safe for concurrent use, but Next can use several goroutines
+// itself; see SetWorkers.
 type KLSAP[T ap.Integer] struct {
 	root    *lsap.LSAP[T] // unsolved root problem, nil once solved
 	k       int           // number of assignments to rank
@@ -22,6 +23,7 @@ type KLSAP[T ap.Integer] struct {
 	seq     uint64        // creation order of the next node, to break ties
 	cost    T             // cost of the last assignment returned
 	err     error         // sticky error, returned by every later call
+	workers int           // number of subproblems to solve at once
 }
 
 // New returns a ranking of the k best assignments for the square cost matrix
@@ -43,7 +45,7 @@ func New[T ap.Integer](costs [][]T, k int) (*KLSAP[T], error) {
 	if err != nil {
 		return nil, fmt.Errorf("klsap: %w", err)
 	}
-	return &KLSAP[T]{root: a, k: k}, nil
+	return &KLSAP[T]{root: a, k: k, workers: 1}, nil
 }
 
 // NewSparse returns a ranking of the k best assignments for the n×n
@@ -61,7 +63,7 @@ func NewSparse[T ap.Integer](n int, edges []ap.Edge[T], k int) (*KLSAP[T], error
 	if err != nil {
 		return nil, fmt.Errorf("klsap: %w", err)
 	}
-	return &KLSAP[T]{root: a, k: k}, nil
+	return &KLSAP[T]{root: a, k: k, workers: 1}, nil
 }
 
 // Next returns the next assignment in nondecreasing order of cost, and sets

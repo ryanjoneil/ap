@@ -15,8 +15,11 @@ import (
 // If the bound doesn't rule the node out, the search branches on one facility,
 // with a child for each free location, or on one location, with a child for
 // each unplaced facility (Mautor and Roucairol [504]).
+//
+// Several searches can share the tree through a pool, each in its own goroutine.
 type search[T ap.Integer] struct {
 	q    *QAP[T]
+	pool *pool[T]
 	open T // Smallest bound of a subtree left unfinished when stopped.
 
 	phi, inv []int // phi[i] = location of facility i, and its inverse; -1 if none.
@@ -34,13 +37,18 @@ type search[T ap.Integer] struct {
 
 	// Set by relax.
 	rows, cols   []int // Unplaced facilities and free locations, in order.
-	lsap         *lsap.LSAP[T]
+	lsap         lsap.LSAP[T]
 	relaxed      ap.Permutation
 	sortedA      []T
 	sortedB      []T
 	costs        [][]T
 	candidate    ap.Permutation
 	costsBacking []T
+
+	// Used by branch.
+	count    []int
+	total    []float64
+	children []child[T] // Those of every node on the current path.
 }
 
 // child is the placement of facility i at location j. rc is its reduced cost,
@@ -63,6 +71,8 @@ func newSearch[T ap.Integer](q *QAP[T]) *search[T] {
 		costs:        make([][]T, n),
 		costsBacking: make([]T, n*n),
 		candidate:    make(ap.Permutation, n),
+		count:        make([]int, 2*n),
+		total:        make([]float64, 2*n),
 	}
 	for i := range n {
 		s.phi[i], s.inv[i] = -1, -1
@@ -81,22 +91,18 @@ func newSearch[T ap.Integer](q *QAP[T]) *search[T] {
 	return s
 }
 
-// run searches the whole tree, improving q's solution. If it returns nil, that
-// solution is optimal. Otherwise the search stopped early, and no solution costs
-// less than the smaller of open and q's cost.
-func (s *search[T]) run(ctx context.Context) error {
-	return s.node(ctx, s.q.bound)
-}
-
 // node searches the subtree of the current partial solution. Every solution in
 // it costs at least bound.
 func (s *search[T]) node(ctx context.Context, bound T) error {
 	q := s.q
-	if err := ctx.Err(); err != nil {
-		s.open = min(s.open, bound)
-		return err
+	err := ctx.Err()
+	if err == nil && s.pool.stopped.Load() {
+		err = errStopped
 	}
-	if err := s.relax(); err != nil {
+	if err == nil {
+		err = s.relax()
+	}
+	if err != nil {
 		s.open = min(s.open, bound)
 		return err
 	}
@@ -106,21 +112,28 @@ func (s *search[T]) node(ctx context.Context, bound T) error {
 	for r, c := range s.relaxed {
 		s.candidate[s.rows[r]] = s.cols[c]
 	}
-	if z := q.evaluate(s.candidate); z < q.cost {
-		q.cost = z
-		copy(q.best, s.candidate)
+	if z := q.evaluate(s.candidate); z < s.pool.best() {
+		s.pool.improve(s.candidate, z)
 	}
 
 	z := s.fixed + s.lsap.Cost()
-	if len(s.rows) <= 1 || z > q.cost-q.step {
+	unplaced := len(s.rows)
+	if unplaced <= 1 || z > s.pool.best()-q.step {
 		return nil
 	}
 	bound = max(bound, z)
-	children := s.branch(q.cost - q.step - z)
-	for x, c := range children {
+	start := len(s.children)
+	children := s.branch(s.pool.best() - q.step - z)
+	defer func() { s.children = s.children[:start] }()
+	for x := 0; x < len(children); x++ {
 		// The cost may have improved since the branching.
-		if c.rc > q.cost-q.step-z {
+		c := children[x]
+		if c.rc > s.pool.best()-q.step-z {
 			break
+		}
+		if unplaced >= minHandOver && x+1 < len(children) && s.pool.hungry() {
+			s.handOver(children[x+1:], bound, z)
+			children = children[:x+1]
 		}
 		s.place(c.i, c.j)
 		err := s.node(ctx, max(bound, z+c.rc))
@@ -132,6 +145,42 @@ func (s *search[T]) node(ctx context.Context, bound T) error {
 				s.open = min(s.open, max(bound, z+children[x+1].rc))
 			}
 			return err
+		}
+	}
+	return nil
+}
+
+// handOver gives children of the current node to the pool. bound and z are the
+// node's, as in node.
+func (s *search[T]) handOver(children []child[T], bound, z T) {
+	phi := slices.Clone(s.phi)
+	tasks := make([]task[T], len(children))
+	for x, c := range children {
+		tasks[x] = task[T]{phi: phi, i: c.i, j: c.j, bound: max(bound, z+c.rc)}
+	}
+	s.pool.put(tasks)
+}
+
+// subtree searches the subtree of t. The search must have nothing placed, and
+// has nothing placed afterwards, unless it returns an error.
+func (s *search[T]) subtree(ctx context.Context, t task[T]) error {
+	for i, j := range t.phi {
+		if j >= 0 {
+			s.place(i, j)
+		}
+	}
+	if t.i >= 0 {
+		s.place(t.i, t.j)
+	}
+	if err := s.node(ctx, t.bound); err != nil {
+		return err
+	}
+	if t.i >= 0 {
+		s.unplace(t.i, t.j)
+	}
+	for i, j := range slices.Backward(t.phi) {
+		if j >= 0 {
+			s.unplace(i, j)
 		}
 	}
 	return nil
@@ -172,10 +221,10 @@ func (s *search[T]) relax() error {
 		s.costs[r] = row
 	}
 
-	var err error
-	if s.lsap, err = lsap.New(s.costs[:m]); err != nil {
+	if err := s.lsap.Reset(s.costs[:m]); err != nil {
 		return err
 	}
+	var err error
 	s.relaxed, err = s.lsap.Assign()
 	return err
 }
@@ -199,10 +248,14 @@ func gather[T ap.Integer](out, m []T, order, rows, placed []int) []T {
 // costs within gap, then the largest total reduced cost, where a child out of
 // the search counts as gap + 1. This choice is ours; the book (§8.1.2) says only
 // that it usually depends on the reduced costs.
+//
+// It appends the children to s.children, which the caller must cut back when
+// it's done with them.
 func (s *search[T]) branch(gap T) []child[T] {
 	m := len(s.rows)
-	count := make([]int, 2*m) // Rows, then columns.
-	total := make([]float64, 2*m)
+	count, total := s.count[:2*m], s.total[:2*m] // Rows, then columns.
+	clear(count)
+	clear(total)
 	for r := range m {
 		for c := range m {
 			rc, _ := s.lsap.ReducedCost(r, c)
@@ -223,16 +276,17 @@ func (s *search[T]) branch(gap T) []child[T] {
 		}
 	}
 
-	out := make([]child[T], 0, count[line])
+	start := len(s.children)
 	for x := range m {
 		r, c := line, x
 		if line >= m {
 			r, c = x, line-m
 		}
 		if rc, _ := s.lsap.ReducedCost(r, c); rc <= gap {
-			out = append(out, child[T]{s.rows[r], s.cols[c], rc})
+			s.children = append(s.children, child[T]{s.rows[r], s.cols[c], rc})
 		}
 	}
+	out := s.children[start:]
 	slices.SortStableFunc(out, func(x, y child[T]) int { return cmp.Compare(x.rc, y.rc) })
 	return out
 }

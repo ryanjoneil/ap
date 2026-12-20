@@ -28,11 +28,11 @@ class Assignment:
 
 @dataclass(frozen=True, eq=False)
 class LSAPResult(Assignment):
-    """An optimal assignment, with dual information if it was requested.
+    """An optimal assignment, with dual information.
 
     Attributes:
-        u: The dual price of each row, or None.
-        v: The dual price of each column, or None.
+        u: The dual price of each row, or None if duals=False.
+        v: The dual price of each column, or None if duals=False.
         reduced_costs: A matrix for dense input, or one value per edge, in the
             order the edges were given, for sparse input. None if not requested.
     """
@@ -74,7 +74,7 @@ def lsap(
     costs: Costs,
     *,
     scale: float | None = None,
-    duals: bool = False,
+    duals: bool = True,
     reduced_costs: bool = False,
 ) -> LSAPResult:
     """Find a perfect assignment of minimum total cost.
@@ -84,8 +84,10 @@ def lsap(
             problem, a missing edge is forbidden and a stored zero costs zero.
         scale: Multiply each cost by this and round it to an integer, to accept
             fractional costs. Results are divided by it again.
-        duals: Also return the dual prices u and v.
-        reduced_costs: Also return the reduced costs.
+        duals: Return the dual prices u and v. The solver finds them anyway, so
+            this costs almost nothing.
+        reduced_costs: Also return the reduced costs. These take as much memory as
+            the costs, so they are off by default.
 
     Raises:
         InfeasibleError: No perfect assignment exists.
@@ -111,16 +113,22 @@ def lbap(costs: Costs, *, scale: float | None = None) -> Assignment:
     return Assignment(_unscale(out["cost"], scale), _ints(out["permutation"]))
 
 
-def klsap(costs: Costs, k: int, *, scale: float | None = None) -> list[Assignment]:
+def klsap(
+    costs: Costs, k: int, *, scale: float | None = None, workers: int = 1
+) -> list[Assignment]:
     """Rank the k cheapest perfect assignments, in nondecreasing order of cost.
 
     Returns every assignment if there are fewer than k, so the list is empty if
-    the problem is infeasible. The other arguments and errors are those of `lsap`.
+    the problem is infeasible. Up to `workers` threads, at most 1,000,000, solve at
+    once, or one for every core if it is 0, with the same result. The other
+    arguments and errors are those of `lsap`.
     """
     k = operator.index(k)
     if k < 1:
         raise InvalidProblemError(f"k must be at least 1, not {k}")
-    _, out = _solve("klsap", costs, scale, f"-k={k}", infeasible_ok=True)
+    _, out = _solve(
+        "klsap", costs, scale, f"-k={k}", _workers(workers), infeasible_ok=True
+    )
     return [
         Assignment(_unscale(a["cost"], scale), _ints(a["permutation"]))
         for a in out["assignments"]
@@ -148,9 +156,11 @@ def qap(
     *,
     iterations: int = 10_000,
     seed: int = 0,
+    starts: int = 1,
     heuristic: bool = False,
     time_limit: float | None = 10.0,
     scale: float | None = None,
+    workers: int = 1,
 ) -> QAPResult:
     """Find a permutation p that minimizes a quadratic cost.
 
@@ -169,11 +179,18 @@ def qap(
         c: A matrix of the same size, or None for no linear costs.
         iterations: Iterations of the tabu search.
         seed: Random seed of the tabu search, at least 0.
+        starts: Run this many tabu searches, at most 1,000,000, with seeds from
+            `seed` up, and keep the best solution.
         heuristic: Run only the tabu search.
         time_limit: Seconds to spend on the exact search, after the tabu search.
             None means no limit, which can take years.
         scale: Multiply a and b by this, and c by its square, and round them to
             integers, to accept fractional values. Results are scaled back.
+        workers: How many threads may solve at once, at most 1,000,000, or 0 for
+            one for every core.
+            Both the tabu searches and the exact search use them. The cost proven
+            optimal is the same for any number, but with more than one, the
+            permutation may be a different optimal one each time.
 
     Raises:
         InvalidProblemError: The input is malformed, or its costs are too large.
@@ -184,6 +201,9 @@ def qap(
         raise InvalidProblemError(f"iterations must not be negative: {iterations}")
     if not 0 <= seed < 2**64:
         raise InvalidProblemError(f"seed must be an unsigned 64-bit integer: {seed}")
+    starts = operator.index(starts)
+    if not 1 <= starts <= 1_000_000:
+        raise InvalidProblemError(f"starts must be from 1 to 1,000,000, not {starts}")
     if time_limit is not None and not (math.isfinite(time_limit) and time_limit > 0):
         raise InvalidProblemError(
             f"time_limit must be positive and finite, or None, not {time_limit}"
@@ -194,7 +214,8 @@ def qap(
 
     # The binary takes 0 to mean no limit, and less than 2**63 nanoseconds.
     ns = 0 if time_limit is None else max(round(min(time_limit, 9e9) * 1e9), 1)
-    args = [f"-iterations={iterations}", f"-seed={seed}", f"-time={ns}ns"]
+    args = [f"-iterations={iterations}", f"-seed={seed}", f"-starts={starts}"]
+    args += [f"-time={ns}ns", _workers(workers)]
     out = run("qap", encode_qap(a, b, c, scale), *args, *["-heuristic"] * heuristic)
     return QAPResult(
         _unscale(out["cost"], square),
@@ -202,6 +223,13 @@ def qap(
         _unscale(out["bound"], square),
         out["status"] == "optimal",
     )
+
+
+def _workers(workers: int) -> str:
+    workers = operator.index(workers)
+    if not 0 <= workers <= 1_000_000:
+        raise InvalidProblemError(f"workers must be from 0 to 1,000,000, not {workers}")
+    return f"-workers={workers}"
 
 
 def _check_scale(scale: float | None) -> None:

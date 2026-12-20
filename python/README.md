@@ -25,8 +25,9 @@ import apsolve as ap
 
 costs = [[90, 76, 75, 70], [35, 85, 55, 65], [125, 95, 90, 105], [45, 110, 95, 115]]
 
-r = ap.lsap(costs, duals=True, reduced_costs=True)
+r = ap.lsap(costs, reduced_costs=True)
 print(r.cost, r.permutation)  # 265 [3 2 1 0]
+print(r.u, r.v)  # dual prices, returned by default
 
 for a in ap.klsap(costs, 3):
     print(a.cost, a.permutation)
@@ -57,6 +58,15 @@ flow = [[0, 5, 2, 0], [5, 0, 3, 1], [2, 3, 0, 4], [0, 1, 4, 0]]
 distance = [[0, 1, 2, 3], [1, 0, 1, 2], [2, 1, 0, 1], [3, 2, 1, 0]]
 r = ap.qap(flow, distance)
 print(r.cost, r.permutation, r.optimal)  # 36 [0 1 2 3] True
+```
+
+`qap` and `klsap` use one thread by default. Pass `workers` to use more, or
+`workers=0` for one for every core. For `qap`, `starts` runs several tabu searches
+and keeps the best solution, which helps on problems too large to solve exactly.
+
+```python
+r = ap.qap(flow, distance, starts=8, workers=4)
+print(r.cost, r.optimal)  # 36 True
 ```
 
 The solvers work on 64-bit integers. For fractional costs, pass `scale`, which

@@ -132,9 +132,10 @@ func (q *QAP[T]) Copy() *QAP[T]
   formulas; the general ones for asymmetric matrices with nonzero diagonals
   were checked against direct evaluation in the prototype.
 - **Parameters.** Tenure between 0.9n and 1.1n, and aspiration after 2n²
-  iterations, as Paul (arXiv:1010.0157) restates Taillard's. Taillard's paper
-  wasn't available to check. Other multiples of n² from 1 to 10 did no better
-  overall on QAPLIB.
+  iterations, as Paul (arXiv:1010.0157) restates Taillard's. Other multiples
+  of n² from 1 to 10 did no better overall on QAPLIB. Checked against
+  Taillard's paper later (#76): the tenure matches, and he tunes the
+  aspiration for each instance instead.
 
 Five prototype runs per instance, from random starts, with up to 200,000
 iterations:

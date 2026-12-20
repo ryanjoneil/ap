@@ -1,5 +1,30 @@
 # ap: Change Log
 
+## v0.8.0
+
+New:
+
+* #59: `lsap`'s `Reset` replaces a solver's problem, reusing its memory.
+* #64: `qap`'s `Search` takes several seeds and runs a search for each. They run in
+  parallel after a call to `SetWorkers`, with the same results.
+* #66: `qap`'s `Assign` also uses the goroutines that `SetWorkers` allows. With
+  more than one, it may return a different optimal permutation each time.
+* #69: `klsap` gets `SetWorkers` too, to solve subproblems in parallel. The ranking
+  is the same for any number of workers.
+* #71: `-workers` for the `qap` and `klsap` commands, and `workers=` in `apsolve`.
+  `-starts` and `starts=` run several of `qap`'s tabu searches.
+
+Changed:
+
+* #59: `qap`'s `Assign` allocates far less memory. Its results are the same.
+* #76: `qap`'s tabu search is now checked against Taillard's paper. Only its
+  comments changed.
+* #79: `apsolve.lsap` returns the dual prices `u` and `v` by default. Pass
+  `duals=False` to leave them out. Reduced costs are still off by default.
+* #81: `qap`'s `Assign` and `Search` run no more goroutines at once than
+  `GOMAXPROCS`, however many workers are allowed, and `-workers` and `workers=`
+  accept at most 1,000,000. A huge value used up the memory.
+
 ## v0.7.0
 
 New:

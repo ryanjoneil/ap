@@ -54,9 +54,10 @@
 //	"Robust taboo search for the quadratic assignment problem."
 //	Parallel Computing 17 (1991): 443-455.
 //
-// That paper wasn't available to check, so the implementation follows the book
-// and two papers that restate the method. The first gives the rules for choosing
-// a move, and the second the parameters:
+// The implementation was first written from the book and two papers that
+// restate the method, and later checked against Taillard's paper. The first
+// restatement gives the rules for choosing a move, and the second the
+// parameters:
 //
 //	Gerald Paul.
 //	"An efficient implementation of the robust tabu search heuristic for sparse
