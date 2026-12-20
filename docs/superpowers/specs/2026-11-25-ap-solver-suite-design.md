@@ -82,7 +82,13 @@ Each milestone is a GitHub milestone and a release.
 | v0.6 | `klsap`: k-best assignments (Murty's ranking), built on incremental `lsap`; `Fix` replaces `Remove` in `lsap`, `lbap` and `mcm` (#38). |
 | v0.7 | Quadratic assignment (QAP): a tabu search for large instances, plus an exact branch-and-bound with the Gilmore–Lawler bound for small instances (n up to about 15, and more when the structure helps). Benchmarked against QAPLIB's best-known solutions. |
 | v0.8 | Faster `qap`: reused memory. Concurrency for `qap` and `klsap`. The stronger Hahn–Grant bound was tried and didn't earn its place, so it moved to later (#60). |
-| Later, as wanted | Rectangular and k-cardinality LSAP; a one-shot LSAP algorithm if benchmarks call for it; balanced and lexicographic bottleneck assignment; semi-assignment; axial 3-index assignment. |
+| v0.9 | Faster `lsap`: Jonker–Volgenant preprocessing for the sparse kernel (#33), then a one-shot dense solve if benchmarks call for it (#32). Housekeeping: `klsap`'s Pedersen et al. citation gets the 2008 journal paper and its erratum; `bench/` records where each QAPLIB optimum or best-known value comes from. |
+| v0.10 | Rectangular and k-cardinality LSAP, with a design first, since `ap`'s types are square. Crouse (2016) is the reference design, and it gives rectangular k-best for `klsap` too. |
+| v0.11 | A stronger `qap` heuristic: iterated tabu search, then breakout local search, kept only if it beats `Search` at equal wall time on the tai\*a instances. |
+| Later, as wanted | For `qap`'s proofs, a doubly nonnegative bound solved by ADMM, as a go/no-go spike, in place of RLT bounds like Hahn–Grant (#60); a starting heuristic for `mcm`; balanced and lexicographic bottleneck assignment; semi-assignment; axial 3-index assignment; less memory for large dense JSON input (#35). |
+
+The [literature review](2026-12-20-literature-review.md) (#83) gives the sources
+behind v0.9 to Later.
 
 Only v0.5 is designed in detail below. Each later milestone gets its own
 design when it starts.
