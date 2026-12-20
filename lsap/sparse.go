@@ -221,6 +221,7 @@ func (a *sparse[T]) initialize() {
 	}
 
 	if a.preprocess() {
+		a.threeEdgePaths()
 		return
 	}
 	for i := 0; i < a.n; i++ {
@@ -228,6 +229,61 @@ func (a *sparse[T]) initialize() {
 		a.colMate[i] = -1
 	}
 	a.basicPreprocessing()
+}
+
+// threeEdgePaths tries to assign each row that preprocess leaves unassigned,
+// along an alternating path of at most three edges of zero reduced cost, as
+// the second phase of Three_edge_preprocessing (book §4.4.4, Algorithm 4.11)
+// does. It changes no dual price, so complementary slackness still holds.
+// Augmenting_row_reduction leaves a row it displaces at a tie unassigned, so
+// where costs tie it can leave many rows that this assigns.
+//
+// Departures from Algorithm 4.11: row i first takes its lowest free column of
+// zero reduced cost, if any, and only then looks for a path through an
+// assigned one. next[r] is the first edge of row r yet to be examined. As in
+// APC, which the dense kernel ports, a row's edges are examined at most once
+// over the whole pass, so it takes O(m) time.
+func (a *sparse[T]) threeEdgePaths() {
+	g, c, u, v := a.g, a.c, a.u, a.v
+	next := make([]int, a.n)
+	for r := range next {
+		next[r] = g.Start[r]
+	}
+	zero := func(i, e int) bool { return c[e]-u[i]-v[g.Adj[e]] == 0 }
+	for i := 0; i < a.n; i++ {
+		if a.rowMate[i] >= 0 {
+			continue
+		}
+		lo, hi := g.Start[i], g.Start[i+1]
+		e := lo
+		for ; e < hi && (a.colMate[g.Adj[e]] >= 0 || !zero(i, e)); e++ {
+		}
+		if e == hi {
+			// No free column, so try to move the row of a zero one.
+			e = -1
+			for f := lo; f < hi && e < 0; f++ {
+				if !zero(i, f) {
+					continue
+				}
+				r := a.colMate[g.Adj[f]]
+				end := g.Start[r+1]
+				for k := next[r]; k < end; k++ {
+					if a.colMate[g.Adj[k]] < 0 && zero(r, k) {
+						a.colMate[a.rowMate[r]] = -1
+						a.rowMate[r], a.rowEdge[r], a.colMate[g.Adj[k]] = g.Adj[k], k, r
+						e = f
+						break
+					}
+				}
+				next[r] = end
+			}
+			if e < 0 {
+				continue
+			}
+		}
+		j := g.Adj[e]
+		a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
+	}
 }
 
 // preprocess is Jonker and Volgenant's preprocessing as the book gives it
