@@ -1,5 +1,13 @@
 # ap: Change Log
 
+## v0.9.0 (unreleased)
+
+Changed:
+
+* #33: The sparse `lsap` solver starts from Jonker and Volgenant's
+  preprocessing, and solves about twice as fast at n = 100,000. Where a problem
+  has several optimal dual solutions, it may report different dual prices.
+
 ## v0.8.0
 
 New:
