@@ -34,7 +34,10 @@
 // See §4.2.2 (Algorithm 4.4, Augment, and Algorithm 4.5, Hungarian_3) for the
 // solve, §4.4.4 (Algorithm 4.11, Three_edge_preprocessing) for the
 // initialization, and §4.9 for APC. The book's bibliography lists the
-// Carpaneto, Martello, and Toth paper as reference [169].
+// Carpaneto, Martello, and Toth paper as reference [169]. Unlike APC, the
+// dense solver is initialized like the sparse one, below: with Jonker and
+// Volgenant's preprocessing, then the second phase of Algorithm 4.11, and
+// Algorithm 4.11 alone where that would overflow.
 //
 // The sparse solver is the shortest path implementation of the Hungarian
 // algorithm in §4.4 of the same book (§4.4.2, Algorithm 4.9, Procedure
@@ -51,8 +54,8 @@
 // in §4.4.4: column reduction, Algorithm 4.12 (Reduction_transfer) and
 // Algorithm 4.13 (Augmenting_row_reduction), restricted to existing edges,
 // and then the second phase of Algorithm 4.11 (Three_edge_preprocessing) for
-// the rows still unassigned. Where that would overflow, it falls back to the column-first variant of
-// Basic_preprocessing (§4.1.2, Algorithm 4.1). The book's §4.4.4 and §4.9.1
+// the rows still unassigned. Where that would overflow, it falls back to the
+// column-first variant of Basic_preprocessing (§4.1.2, Algorithm 4.1). The book's §4.4.4 and §4.9.1
 // describe the related sparse code LAPJVsp of the same paper, which the
 // sparse solver otherwise doesn't follow.
 package lsap
