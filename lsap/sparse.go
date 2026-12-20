@@ -20,9 +20,11 @@ import (
 // star. The initial duals and partial assignment come from their
 // preprocessing as the book gives it (§4.4.4): column reduction, Procedure
 // Reduction_transfer (Algorithm 4.12) and Procedure Augmenting_row_reduction
-// (Algorithm 4.13), restricted to existing edges (see preprocess). If that
-// would leave the margin, Basic_preprocessing (§4.1.2, Algorithm 4.1) does
-// instead (see basicPreprocessing).
+// (Algorithm 4.13), restricted to existing edges (see preprocess), followed by
+// the second phase of Three_edge_preprocessing (Algorithm 4.11) on the rows
+// still unassigned (see threeEdgePaths). If the preprocessing would leave the
+// margin, Basic_preprocessing (§4.1.2, Algorithm 4.1) does instead (see
+// basicPreprocessing).
 //
 // Departures from Algorithm 4.9:
 //   - The argmin over unscanned columns uses a binary heap with lazy deletion

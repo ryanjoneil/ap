@@ -49,8 +49,9 @@
 //
 // listed in the book's bibliography as reference [408], as the book gives it
 // in §4.4.4: column reduction, Algorithm 4.12 (Reduction_transfer) and
-// Algorithm 4.13 (Augmenting_row_reduction), restricted to existing edges.
-// Where that would overflow, it falls back to the column-first variant of
+// Algorithm 4.13 (Augmenting_row_reduction), restricted to existing edges,
+// and then the second phase of Algorithm 4.11 (Three_edge_preprocessing) for
+// the rows still unassigned. Where that would overflow, it falls back to the column-first variant of
 // Basic_preprocessing (§4.1.2, Algorithm 4.1). The book's §4.4.4 and §4.9.1
 // describe the related sparse code LAPJVsp of the same paper, which the
 // sparse solver otherwise doesn't follow.
