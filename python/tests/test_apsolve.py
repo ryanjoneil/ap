@@ -44,7 +44,7 @@ def random_sparse():
 
 def test_lsap_brute_force():
     for c in instances():
-        r = ap.lsap(c, duals=True, reduced_costs=True)
+        r = ap.lsap(c, reduced_costs=True)
         n = len(c)
         assert r.cost == rankings(c)[0] == c[np.arange(n), r.permutation].sum()
         assert sorted(r.permutation) == list(range(n))
@@ -107,7 +107,7 @@ def test_mcm_brute_force():
 
 def test_sparse_reduced_costs_keep_edge_order():
     u, v, c = (np.array(x)[::-1] for x in EDGES)
-    r = ap.lsap(ap.Edges((3, 3), u, v, c), duals=True, reduced_costs=True)
+    r = ap.lsap(ap.Edges((3, 3), u, v, c), reduced_costs=True)
     assert r.cost == 8
     np.testing.assert_array_equal(r.reduced_costs, c - r.u[u] - r.v[v])
 
@@ -121,6 +121,14 @@ def test_scipy_sparse():
     assert r.reduced_costs.shape == (6,)
 
 
+def test_lsap_duals_can_be_turned_off():
+    r = ap.lsap(COSTS, duals=False)
+    assert r.u is r.v is r.reduced_costs is None
+    r = ap.lsap(COSTS, duals=False, reduced_costs=True)
+    assert r.u is r.v is None
+    assert (r.reduced_costs >= 0).all()
+
+
 def test_scipy_explicit_zero_is_an_edge_with_cost_zero():
     m = sp.coo_array(([0, 0], ([0, 1], [1, 0])), shape=(2, 2))
     assert ap.lsap(m).cost == 0
@@ -130,7 +138,8 @@ def test_scipy_explicit_zero_is_an_edge_with_cost_zero():
 def test_numpy_and_list_inputs_agree():
     want = ap.lsap(COSTS)
     assert (want.cost, want.permutation.tolist()) == (265, [3, 2, 1, 0])
-    assert want.u is want.v is want.reduced_costs is None
+    assert want.reduced_costs is None
+    assert want.u.sum() + want.v.sum() == want.cost
     for dtype in (np.int16, np.uint8, np.float32, np.float64):
         for order in "CF":
             r = ap.lsap(np.array(COSTS, dtype=dtype, order=order))
@@ -139,7 +148,7 @@ def test_numpy_and_list_inputs_agree():
 
 def test_scale():
     c = [[1.25, 2], [2, 1.5]]
-    r = ap.lsap(c, scale=100, duals=True, reduced_costs=True)
+    r = ap.lsap(c, scale=100, reduced_costs=True)
     assert r.cost == 2.75 and r.u.dtype == float
     assert r.v.dtype == r.reduced_costs.dtype == float
     assert ap.lbap(c, scale=100).cost == 1.5
@@ -162,7 +171,7 @@ def test_scale_and_reduced_costs_match_the_cli():
                     check=True,
                 ).stdout
             )
-            r = ap.lsap(c, scale=scale, duals=True, reduced_costs=True)
+            r = ap.lsap(c, scale=scale, reduced_costs=True)
             assert r.cost == cli["cost"]
             assert r.permutation.tolist() == cli["permutation"]
             assert r.u.tolist() == cli["dual"]["u"]
@@ -185,13 +194,13 @@ def test_memory_layouts():
 def test_input_is_not_modified():
     c = np.array([[1.5, 2.0], [2.0, 1.5]])
     before = c.copy()
-    ap.lsap(c, scale=10, duals=True, reduced_costs=True)
+    ap.lsap(c, scale=10, reduced_costs=True)
     np.testing.assert_array_equal(c, before)
 
 
 def test_large_integers_are_exact():
     big = 2**60 + 1
-    assert ap.lsap([[big]], duals=True).cost == big
+    assert ap.lsap([[big]]).cost == big
     assert ap.lsap(np.array([[-big]])).cost == -big
 
 

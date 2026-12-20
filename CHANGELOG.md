@@ -19,6 +19,8 @@ Changed:
 * #59: `qap`'s `Assign` allocates far less memory. Its results are the same.
 * #76: `qap`'s tabu search is now checked against Taillard's paper. Only its
   comments changed.
+* #79: `apsolve.lsap` returns the dual prices `u` and `v` by default. Pass
+  `duals=False` to leave them out. Reduced costs are still off by default.
 
 ## v0.7.0
 
