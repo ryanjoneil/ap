@@ -28,11 +28,11 @@ class Assignment:
 
 @dataclass(frozen=True, eq=False)
 class LSAPResult(Assignment):
-    """An optimal assignment, with dual information if it was requested.
+    """An optimal assignment, with dual information.
 
     Attributes:
-        u: The dual price of each row, or None.
-        v: The dual price of each column, or None.
+        u: The dual price of each row, or None if duals=False.
+        v: The dual price of each column, or None if duals=False.
         reduced_costs: A matrix for dense input, or one value per edge, in the
             order the edges were given, for sparse input. None if not requested.
     """
@@ -74,7 +74,7 @@ def lsap(
     costs: Costs,
     *,
     scale: float | None = None,
-    duals: bool = False,
+    duals: bool = True,
     reduced_costs: bool = False,
 ) -> LSAPResult:
     """Find a perfect assignment of minimum total cost.
@@ -84,8 +84,10 @@ def lsap(
             problem, a missing edge is forbidden and a stored zero costs zero.
         scale: Multiply each cost by this and round it to an integer, to accept
             fractional costs. Results are divided by it again.
-        duals: Also return the dual prices u and v.
-        reduced_costs: Also return the reduced costs.
+        duals: Return the dual prices u and v. The solver finds them anyway, so
+            this costs almost nothing.
+        reduced_costs: Also return the reduced costs. These take as much memory as
+            the costs, so they are off by default.
 
     Raises:
         InfeasibleError: No perfect assignment exists.

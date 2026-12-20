@@ -25,8 +25,9 @@ import apsolve as ap
 
 costs = [[90, 76, 75, 70], [35, 85, 55, 65], [125, 95, 90, 105], [45, 110, 95, 115]]
 
-r = ap.lsap(costs, duals=True, reduced_costs=True)
+r = ap.lsap(costs, reduced_costs=True)
 print(r.cost, r.permutation)  # 265 [3 2 1 0]
+print(r.u, r.v)  # dual prices, returned by default
 
 for a in ap.klsap(costs, 3):
     print(a.cost, a.permutation)
