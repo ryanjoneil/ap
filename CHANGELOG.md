@@ -8,6 +8,10 @@ Changed:
   preprocessing. At n = 100,000 it solves about twice as fast on uniform and
   geometric costs, and four times as fast on the two-cost class. Where a problem
   has several optimal dual solutions, it may report different dual prices.
+* #86: `klsap` also cites the journal version of Pedersen, Nielsen and Andersen's
+  reoptimization, and its erratum. `-starts` and `starts=` say that seed 0 follows
+  the largest. `bench/README.md` says which QAPLIB instances have been solved since
+  COR@L's last update.
 
 ## v0.8.0
 
