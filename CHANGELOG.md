@@ -1,5 +1,27 @@
 # ap: Change Log
 
+## v0.7.0
+
+New:
+
+* #45: `apsolve`, a Python package in `python/` that runs the `lsap`, `klsap`,
+  `lbap` and `mcm` binaries. It isn't on PyPI yet.
+* #47: The binaries also read a binary input format, described in the README.
+  It avoids most of the cost of JSON on large dense problems.
+* #50: `qap`, a solver for the quadratic assignment problem. `Assign` proves
+  optimality for small problems, up to about n = 15. Its context can stop it,
+  leaving the best solution found and a lower bound.
+* #52: `qap.Search`, a tabu search that finds good solutions to larger problems.
+  `Assign` starts with a short one.
+* #54: `cmd/qap` and `apsolve.qap`. The new status `"feasible"` means a solution
+  that was not proven optimal. Only `qap` reports it.
+* #56: QAPLIB benchmarks for `qap`, run when `AP_QAPLIB` is set.
+
+Changed:
+
+* #47: The `lsap` and `klsap` binaries exit 3, not 1, when solving would
+  overflow. Scripts that test for exit code 1 exactly should test for nonzero.
+
 ## v0.6.0
 
 New:

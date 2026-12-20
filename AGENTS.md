@@ -7,18 +7,20 @@ Standing rules for anyone, human or agent, working in this repo.
 `ap` is a standard-library-only Go module of assignment-problem solvers,
 generic over integer costs: `lsap` (linear sum assignment, dense and
 sparse), `mcm` (maximum-cardinality bipartite matching), `lbap` (linear
-bottleneck assignment) and `klsap` (k-best LSAP ranking), each with a
-JSON-in/JSON-out CLI under `cmd/`. The design and roadmap are in
+bottleneck assignment), `klsap` (k-best LSAP ranking) and `qap` (quadratic
+assignment), each with a JSON-in/JSON-out CLI under `cmd/`. The design and roadmap are in
 [the design doc](docs/superpowers/specs/2026-11-25-ap-solver-suite-design.md).
 
 ## Rules
 
 - Standard library only. Don't add `require` lines to `go.mod`.
+- Go only, except `python/`, a thin Python package that runs the CLIs. Solver
+  code never goes there.
 - Library costs are integers (generic over `ap.Integer`). Only the CLIs
   accept non-integer input, through `-scale`.
 - Name each package and binary by a lowercase acronym for its problem (the
   book's where one exists, else one defined in the package doc: `lsap`,
-  `lbap`, `mcm`, `klsap`); the solver type is the uppercase acronym.
+  `lbap`, `mcm`, `klsap`, `qap`); the solver type is the uppercase acronym.
 - Test first. Check every exact solver against `internal/bruteforce`.
 - Cite every implementation. In short: each package's `doc.go` has the full
   reference plus the book section and algorithm number; each kernel's doc
@@ -43,6 +45,14 @@ gofmt -l .        # must print nothing
 go vet ./...
 go test -race ./...
 GOTOOLCHAIN=go1.27.4 go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
+```
+
+For changes to `python/` or the CLIs, also run, in `python/`:
+
+```
+uv sync --reinstall
+uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run pytest
 ```
 
 ## Releases
