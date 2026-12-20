@@ -17,13 +17,14 @@ import (
 //
 // This kernel follows the book's algorithms, not the code LAPJVsp of Jonker
 // and Volgenant (1987), book ref [408], which also works on a sparse forward
-// star. In particular it does not use their preprocessing (book §4.4.4,
-// Algorithms 4.12 Reduction_transfer and 4.13 Augmenting_row_reduction).
-//
-// The initial duals and partial assignment come from Basic_preprocessing (book
-// §4.1.2, Algorithm 4.1) restricted to existing edges, in the column-first
-// order the book mentions as an alternative: column reduction, then row
-// reduction, then each row takes its lowest free column of zero reduced cost.
+// star. The initial duals and partial assignment come from their
+// preprocessing as the book gives it (§4.4.4): column reduction, Procedure
+// Reduction_transfer (Algorithm 4.12) and Procedure Augmenting_row_reduction
+// (Algorithm 4.13), restricted to existing edges (see preprocess), followed by
+// the second phase of Three_edge_preprocessing (Algorithm 4.11) on the rows
+// still unassigned (see threeEdgePaths). If the preprocessing would leave the
+// margin, Basic_preprocessing (§4.1.2, Algorithm 4.1) does instead (see
+// basicPreprocessing).
 //
 // Departures from Algorithm 4.9:
 //   - The argmin over unscanned columns uses a binary heap with lazy deletion
@@ -194,16 +195,13 @@ func (a *sparse[T]) inMargin(x T) bool {
 	return -a.b <= x && x <= a.b
 }
 
-// initialize performs column reduction, then row reduction, then a greedy
-// partial assignment on zero reduced cost edges. It marks the problem
-// infeasible if any row or column has no edges, and does no arithmetic in
-// that case, so that infeasibility takes precedence over overflow. Otherwise
-// it checks each dual price against the margin (see margin) as it sets it,
-// before the price is used. If one is outside the margin, initialize sets
-// a.overflow and stops.
+// initialize finds feasible dual prices and a partial assignment that satisfy
+// complementary slackness. It marks the problem infeasible if any row or
+// column has no edges, and does no arithmetic in that case, so that
+// infeasibility takes precedence over overflow. Otherwise it uses Jonker and
+// Volgenant's preprocessing, and Basic_preprocessing if that fails.
 func (a *sparse[T]) initialize() {
-	g, c, u, v := a.g, a.c, a.u, a.v
-
+	g := a.g
 	for i := 0; i < a.n; i++ {
 		a.rowMate[i] = -1
 		a.colMate[i] = -1
@@ -212,6 +210,271 @@ func (a *sparse[T]) initialize() {
 		}
 	}
 	seen := make([]bool, a.n) // seen[j] = true if column j has an edge
+	for _, j := range g.Adj {
+		seen[j] = true
+	}
+	for _, s := range seen {
+		if !s {
+			a.infeasible = true
+		}
+	}
+	if a.infeasible {
+		return
+	}
+
+	if a.preprocess() {
+		a.threeEdgePaths()
+		return
+	}
+	for i := 0; i < a.n; i++ {
+		a.rowMate[i] = -1
+		a.colMate[i] = -1
+	}
+	a.basicPreprocessing()
+}
+
+// threeEdgePaths tries to assign each row that preprocess leaves unassigned,
+// along an alternating path of at most three edges of zero reduced cost, as
+// the second phase of Three_edge_preprocessing (book §4.4.4, Algorithm 4.11)
+// does. It changes no dual price, so complementary slackness still holds.
+// Augmenting_row_reduction leaves a row it displaces at a tie unassigned, so
+// where costs tie it can leave many rows that this assigns.
+//
+// Departures from Algorithm 4.11: row i first takes its lowest free column of
+// zero reduced cost, if any, and only then looks for a path through an
+// assigned one. next[r] is the first edge of row r yet to be examined. As in
+// APC, which the dense kernel ports, a row's edges are examined at most once
+// over the whole pass, so it takes O(m) time.
+func (a *sparse[T]) threeEdgePaths() {
+	g, c, u, v := a.g, a.c, a.u, a.v
+	next := make([]int, a.n)
+	for r := range next {
+		next[r] = g.Start[r]
+	}
+	zero := func(i, e int) bool { return c[e]-u[i]-v[g.Adj[e]] == 0 }
+	for i := 0; i < a.n; i++ {
+		if a.rowMate[i] >= 0 {
+			continue
+		}
+		lo, hi := g.Start[i], g.Start[i+1]
+		e := lo
+		for ; e < hi && (a.colMate[g.Adj[e]] >= 0 || !zero(i, e)); e++ {
+		}
+		if e == hi {
+			// No free column, so try to move the row of a zero one.
+			e = -1
+			for f := lo; f < hi && e < 0; f++ {
+				if !zero(i, f) {
+					continue
+				}
+				r := a.colMate[g.Adj[f]]
+				end := g.Start[r+1]
+				for k := next[r]; k < end; k++ {
+					if a.colMate[g.Adj[k]] < 0 && zero(r, k) {
+						a.colMate[a.rowMate[r]] = -1
+						a.rowMate[r], a.rowEdge[r], a.colMate[g.Adj[k]] = g.Adj[k], k, r
+						e = f
+						break
+					}
+				}
+				next[r] = end
+			}
+			if e < 0 {
+				continue
+			}
+		}
+		j := g.Adj[e]
+		a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
+	}
+}
+
+// preprocess is Jonker and Volgenant's preprocessing as the book gives it
+// (§4.4.4), restricted to existing edges. It returns true if it succeeds.
+// Otherwise it may have changed the duals and the assignment, which the
+// caller resets. Every row and column has an edge.
+//
+//  1. Column reduction: v[j] is the smallest cost in column j. Scanning the
+//     columns from last to first, each column's row of smallest cost takes it,
+//     if that row has no column yet. Ties go to the lowest row, as in the
+//     first part of Algorithm 4.11 but without its preference for an
+//     unassigned row (departure).
+//  2. Procedure Reduction_transfer (Algorithm 4.12): each assigned row i
+//     lowers v[ϕ(i)] by its smallest reduced cost over its other columns, so
+//     that the row has two columns of smallest reduced cost. A row with no
+//     other column is left as it is (departure: the minimum is empty).
+//  3. Procedure Augmenting_row_reduction (Algorithm 4.13), twice, as Jonker
+//     and Volgenant apply it, each time over the rows that are still
+//     unassigned (see augmentingRowReduction).
+//
+// The book leaves u implicit, as u[i] = c(i, ϕ(i)) − v[ϕ(i)] for an assigned
+// row. preprocess then sets every u[i] explicitly: for an assigned row as
+// above, which is also its smallest reduced cost over its edges, and for an
+// unassigned row as that smallest reduced cost. So every reduced cost is
+// nonnegative, and every assigned edge has reduced cost 0.
+//
+// As a departure from the source, preprocess checks every dual price against
+// the margin (see margin) before it uses it, and returns false at the first
+// one outside it, so that it can never cause ap.ErrOverflow.
+func (a *sparse[T]) preprocess() bool {
+	g, c, u, v := a.g, a.c, a.u, a.v
+
+	// Column reduction. Rows are scanned in order, so a strict comparison
+	// keeps the lowest row among ties.
+	minEdge := make([]int, a.n) // minEdge[j] = edge of smallest cost in column j
+	minRow := make([]int, a.n)  // minRow[j] = its row
+	for j := range minEdge {
+		minEdge[j] = -1
+	}
+	for i := 0; i < a.n; i++ {
+		for e := g.Start[i]; e < g.Start[i+1]; e++ {
+			j := g.Adj[e]
+			if minEdge[j] < 0 || c[e] < c[minEdge[j]] {
+				minEdge[j], minRow[j] = e, i
+			}
+		}
+	}
+	for j := a.n - 1; j >= 0; j-- {
+		v[j] = c[minEdge[j]]
+		if !a.inMargin(v[j]) {
+			return false
+		}
+		if i := minRow[j]; a.rowMate[i] < 0 {
+			a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, minEdge[j], i
+		}
+	}
+
+	// Reduction transfer. Every reduced cost is nonnegative, so the minimum
+	// c* is too, and v[f] − c* lies in [−(A+2b), b] and can't overflow.
+	for i := 0; i < a.n; i++ {
+		f := a.rowMate[i]
+		if f < 0 {
+			continue
+		}
+		var cStar T
+		found := false
+		for e := g.Start[i]; e < g.Start[i+1]; e++ {
+			if j := g.Adj[e]; j != f {
+				if r := c[e] - v[j]; !found || r < cStar {
+					cStar, found = r, true
+				}
+			}
+		}
+		if found {
+			if !a.inMargin(v[f] - cStar) {
+				return false
+			}
+			v[f] -= cStar
+		}
+	}
+
+	for range 2 {
+		if !a.augmentingRowReduction() {
+			return false
+		}
+	}
+
+	for i := 0; i < a.n; i++ {
+		var ui T
+		if j := a.rowMate[i]; j >= 0 {
+			ui = c[a.rowEdge[i]] - v[j]
+		} else {
+			lo, hi := g.Start[i], g.Start[i+1]
+			ui = c[lo] - v[g.Adj[lo]]
+			for e := lo + 1; e < hi; e++ {
+				ui = min(ui, c[e]-v[g.Adj[e]])
+			}
+		}
+		if !a.inMargin(ui) {
+			return false
+		}
+		u[i] = ui
+	}
+	return true
+}
+
+// augmentingRowReduction is Procedure Augmenting_row_reduction (book §4.4.4,
+// Algorithm 4.13) over the rows unassigned when it starts, with u implicit.
+// It returns false if a dual price would leave the margin.
+//
+// Row i finds its columns f and s of smallest and second smallest reduced
+// cost uf ≤ us, the lowest columns among ties. If uf < us, it lowers v[f] so
+// that its reduced cost on f becomes us, and takes f. If uf = us, it takes f
+// if f is free, and s otherwise. A row it displaces continues the path,
+// unless uf = us, in which case it stays unassigned, as in the source.
+//
+// Departures from Algorithm 4.13:
+//   - A row with only one column takes it without changing v, and a row it
+//     displaces continues the path. The source assumes a second column.
+//   - Each path has at most n extensions, the limit the book suggests to make
+//     the procedure O(n³) rather than O(n³C). The row the path ends on stays
+//     unassigned.
+//   - The new v[f] is computed as c(i, f) − us, which equals v[f] − (us − uf),
+//     and checked against the margin before it is set.
+func (a *sparse[T]) augmentingRowReduction() bool {
+	g, c, v := a.g, a.c, a.v
+	var free []int
+	for i, j := range a.rowMate {
+		if j < 0 {
+			free = append(free, i)
+		}
+	}
+	for _, i := range free {
+		for range a.n {
+			ef, es := -1, -1 // Edges to f and s
+			var uf, us T
+			for e := g.Start[i]; e < g.Start[i+1]; e++ {
+				r := c[e] - v[g.Adj[e]]
+				if ef < 0 || r < uf {
+					es, us = ef, uf
+					ef, uf = e, r
+				} else if es < 0 || r < us {
+					es, us = e, r
+				}
+			}
+
+			e, tie := ef, false
+			switch {
+			case es < 0:
+				// Only one column.
+			case uf < us:
+				vf, ok := intmath.Sub(c[ef], us)
+				if !ok || !a.inMargin(vf) {
+					return false
+				}
+				v[g.Adj[ef]] = vf
+			default:
+				tie = true
+				if a.colMate[g.Adj[ef]] >= 0 {
+					e = es
+				}
+			}
+
+			j := g.Adj[e]
+			r := a.colMate[j]
+			a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
+			if r >= 0 {
+				a.rowMate[r] = -1
+			}
+			if tie || r < 0 {
+				break
+			}
+			i = r
+		}
+	}
+	return true
+}
+
+// basicPreprocessing is Basic_preprocessing (book §4.1.2, Algorithm 4.1)
+// restricted to existing edges, in the column-first order the book mentions
+// as an alternative: column reduction, then row reduction, then each row takes
+// its lowest free column of zero reduced cost. It checks each dual price
+// against the margin (see margin) as it sets it, before the price is used. If
+// one is outside the margin, it sets a.overflow and stops. Every row and
+// column has an edge.
+func (a *sparse[T]) basicPreprocessing() {
+	g, c, u, v := a.g, a.c, a.u, a.v
+
+	seen := make([]bool, a.n) // seen[j] = true if v[j] is set
 	for e, j := range g.Adj {
 		if !seen[j] {
 			seen[j] = true
@@ -220,15 +483,6 @@ func (a *sparse[T]) initialize() {
 			v[j] = min(v[j], c[e])
 		}
 	}
-	for j := range v {
-		if !seen[j] {
-			a.infeasible = true
-		}
-	}
-	if a.infeasible {
-		return
-	}
-
 	for j := range v {
 		if !a.inMargin(v[j]) {
 			a.overflow = true

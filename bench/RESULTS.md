@@ -180,3 +180,35 @@ No difference is larger than its margin. An earlier comparison used one build of
 version and found `Assign` 1.3% to 2.6% slower in 7 runs of 4 instances. That came
 from where the linker happened to place the code: the builds of a single version differ
 by about 3% on `nug14` and `nug15`.
+
+## Sparse preprocessing (#33)
+
+Date: 2026-12-20. Code: `v0.9` at 8ea368d against the #33 branch at 9b685db,
+which starts the sparse `lsap` kernel from Jonker and Volgenant's preprocessing,
+then tries three-edge paths for the rows it leaves unassigned. Both ran the #33
+`bench_test.go`, which adds the two-cost class to `LargeSparse`. Same machine and
+Go version as above. Each benchmark ran at low priority on one pinned core,
+alternating the two versions:
+
+    go test -c -o old.test ./lsap   # and new.test, from each version
+    AP_BENCH_LARGE=1 GOMAXPROCS=1 nice -n 19 taskset -c 4 ./old.test -test.run '^$' \
+        -test.bench 'LargeSparse|SparseUniform10K|SparseIncremental' -test.count 1 -test.benchmem
+
+The machine was idle at first, and a script stopped the runs when other jobs
+started, after three rounds. The first round overlapped jobs that were finishing:
+its two-cost run of the old code took 1,430 s. The table gives the other two
+rounds, in seconds. An earlier run of the branch before the three-edge paths, 6
+rounds on an idle machine, gave the same uniform and geometric times within 1%.
+
+| benchmark | before | after | change |
+|---|---|---|---|
+| `SparseUniform10K` | 0.146, 0.147 | 0.0592, 0.0588 | −60% |
+| `SparseIncremental10Kx100` | 0.310, 0.308 | 0.224, 0.225 | −27% |
+| `LargeSparse`, uniform, n = 100,000 | 3.45, 3.41 | 1.68, 1.67 | −51% |
+| `LargeSparse`, geometric, n = 100,000 | 4.16, 4.14 | 1.95, 1.97 | −53% |
+| `LargeSparse`, two-cost, n = 100,000 | 229, 224 | 50.7, 51.1 | −77% |
+
+Augmenting_row_reduction alone, without the three-edge paths, left 187 of 1,000
+rows unassigned on a two-cost instance of degree 10, against 120 for the old
+Basic_preprocessing and 32 with the paths. Memory grows by about 5% (scratch arrays
+of n entries).

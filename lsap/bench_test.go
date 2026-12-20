@@ -163,11 +163,12 @@ func BenchmarkLargeDense(b *testing.B) {
 }
 
 // BenchmarkLargeSparse is opt-in; see [instances.LargeEnv]. Its instances
-// have n = 100,000 and 10 edges per row, about 10⁶ edges.
+// have n = 100,000 and 10 edges per row, about 10⁶ edges. The two-cost class,
+// whose costs tie, checks the preprocessing on ties.
 func BenchmarkLargeSparse(b *testing.B) {
 	instances.SkipUnlessLarge(b)
 	const n, degree = 100_000, 10
-	for _, lc := range []largeClass{uniformClass, geometricClass} {
+	for _, lc := range []largeClass{uniformClass, geometricClass, twoCostClass} {
 		b.Run(fmt.Sprintf("class=%s/n=%d", lc.name, n), func(b *testing.B) {
 			rng := benchRNG()
 			c := lc.class(rng, n)
