@@ -360,6 +360,8 @@ def test_workers(monkeypatch):
     for solve, args in ((ap.klsap, (costs, 2)), (ap.qap, (a, b))):
         with pytest.raises(ap.InvalidProblemError, match="workers"):
             solve(*args, workers=-1)
+        with pytest.raises(ap.InvalidProblemError, match="workers"):
+            solve(*args, workers=1_000_001)
         with pytest.raises(TypeError):
             solve(*args, workers=1.5)
 

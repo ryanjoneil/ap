@@ -4,11 +4,20 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
 )
+
+// TestMain lets Go run at least 8 goroutines at once, since Assign and Search run
+// no more than that. Otherwise, on a machine or under taskset with few cores, the
+// tests with several workers would run with one.
+func TestMain(m *testing.M) {
+	runtime.GOMAXPROCS(max(8, runtime.GOMAXPROCS(0)))
+	os.Exit(m.Run())
+}
 
 // checkGoroutines fails the test if more than before goroutines are still
 // running shortly after a call.
@@ -101,6 +110,25 @@ func TestSetWorkers(t *testing.T) {
 	for _, n := range []int{0, -5} {
 		if q.SetWorkers(n); q.workers != runtime.GOMAXPROCS(0) {
 			t.Errorf("SetWorkers(%d): %d workers; want %d", n, q.workers, runtime.GOMAXPROCS(0))
+		}
+	}
+}
+
+// TestWorkersCapped checks that Assign and Search run no more goroutines than
+// Go runs at once, however many workers are allowed.
+func TestWorkersCapped(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(3))
+	q, err := New([][]int{{1}}, [][]int{{1}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ workers, want int }{{1, 1}, {2, 2}, {3, 3}, {4, 3}, {1 << 40, 3}} {
+		q.SetWorkers(tt.workers)
+		if got := q.goroutines(); got != tt.want {
+			t.Errorf("%d workers: %d goroutines; want %d", tt.workers, got, tt.want)
+		}
+		if got := newPool(q).workers; got != tt.want {
+			t.Errorf("%d workers: a pool of %d; want %d", tt.workers, got, tt.want)
 		}
 	}
 }

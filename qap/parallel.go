@@ -19,11 +19,21 @@ import (
 // The result of Search doesn't depend on the number of workers. Nor does the cost
 // that Assign proves optimal, but with more than one worker, Assign may return a
 // different optimal permutation each time.
+//
+// Neither runs more goroutines at once than Go does, runtime.GOMAXPROCS(0), however
+// large n is.
 func (q *QAP[T]) SetWorkers(n int) {
 	if n < 1 {
 		n = runtime.GOMAXPROCS(0)
 	}
 	q.workers = n
+}
+
+// goroutines returns how many goroutines Assign and Search may run at once: the
+// number of workers, but no more than Go runs at once. Each takes O(n²) memory
+// and more would add none of the speed, so a huge n can't use up the memory.
+func (q *QAP[T]) goroutines() int {
+	return min(q.workers, runtime.GOMAXPROCS(0))
 }
 
 // searchAll runs one tabu search per seed and keeps the best solution. This is
@@ -68,7 +78,7 @@ func (q *QAP[T]) searchAll(ctx context.Context, iterations int, seeds []uint64) 
 	}
 
 	var wg sync.WaitGroup
-	for range min(q.workers, len(seeds)) - 1 {
+	for range min(q.goroutines(), len(seeds)) - 1 {
 		wg.Go(work)
 	}
 	work()
@@ -112,13 +122,15 @@ type pool[T ap.Integer] struct {
 	open  T          // Smallest bound of a subtree left unfinished when stopped.
 }
 
-// newPool returns a pool with q's number of workers and one task, the whole tree.
+// newPool returns a pool with q's number of goroutines as workers and one task, the
+// whole tree.
 func newPool[T ap.Integer](q *QAP[T]) *pool[T] {
+	workers := q.goroutines()
 	p := &pool[T]{
 		q:       q,
-		workers: q.workers,
+		workers: workers,
 		tasks:   []task[T]{{i: -1, bound: q.bound}},
-		idle:    q.workers,
+		idle:    workers,
 		open:    intmath.MaxOf[T](),
 	}
 	p.wake = sync.NewCond(&p.mu)

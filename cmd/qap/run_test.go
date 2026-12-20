@@ -121,7 +121,9 @@ func TestWorkers(t *testing.T) {
 	}
 
 	// The exact search keeps every worker until the time limit. With no
-	// iterations, a tabu search on one goroutine would use up some of it.
+	// iterations, a tabu search on one goroutine would use up some of it. qap
+	// runs no more goroutines than Go runs at once, so let Go run 5.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(max(5, runtime.GOMAXPROCS(0))))
 	before := runtime.NumGoroutine()
 	done := make(chan struct{})
 	go func() {
@@ -162,6 +164,7 @@ func TestInvalid(t *testing.T) {
 		{[]string{"-starts", "0"}, line + "}", "-starts"},
 		{[]string{"-starts", "9223372036854775807"}, line + "}", "-starts"},
 		{[]string{"-workers", "-1"}, line + "}", "-workers"},
+		{[]string{"-workers", "1000001"}, line + "}", "-workers"},
 		{[]string{"-dual"}, line + "}", "-dual"},
 	} {
 		code, out, errOut := runString(tt.args, tt.in)
