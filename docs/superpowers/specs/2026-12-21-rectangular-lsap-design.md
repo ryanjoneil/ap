@@ -1,6 +1,6 @@
 # Rectangular and k-cardinality LSAP: design
 
-Milestone v0.10. Status: draft, 2026-12-21.
+Issue #90. Milestone v0.10. Status: approved by the owner on 2026-12-21.
 
 ## Why
 
