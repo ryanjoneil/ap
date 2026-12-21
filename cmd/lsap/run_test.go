@@ -35,15 +35,17 @@ func TestScale(t *testing.T) {
 
 func TestSparseRC(t *testing.T) {
 	// Edges are given out of order to check the CSR (row, column) ordering.
+	// Reduction transfer lowers v[0] to 0, so u = (1, 0) and v = (0, 1), and
+	// edge (0, 1) has reduced cost 0.
 	code, out, _ := runString([]string{"-rc"}, `{"n":2,"edges":[[1,1,1],[0,1,2],[0,0,1]]}`)
-	if code != 0 || !strings.Contains(out, `"rc":[[0,0,0],[0,1,1],[1,1,0]]`) {
+	if code != 0 || !strings.Contains(out, `"rc":[[0,0,0],[0,1,0],[1,1,0]]`) {
 		t.Errorf("%d %q", code, out)
 	}
 }
 
 func TestDual(t *testing.T) {
 	code, out, _ := runString([]string{"-dual"}, `[[10,15,12],[51,75,23],[11,91,10]]`)
-	if code != 0 || !strings.Contains(out, `"dual":{"u":[0,14,1],"v":[10,15,9]}`) {
+	if code != 0 || !strings.Contains(out, `"dual":{"u":[0,41,28],"v":[-17,15,-18]}`) {
 		t.Errorf("%d %q", code, out)
 	}
 }

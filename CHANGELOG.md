@@ -1,5 +1,22 @@
 # ap: Change Log
 
+## v0.9.0
+
+Changed:
+
+* #33: The sparse `lsap` solver starts from Jonker and Volgenant's
+  preprocessing. At n = 100,000 it solves about twice as fast on uniform and
+  geometric costs, and four times as fast on the two-cost class. Where a problem
+  has several optimal dual solutions, it may report different dual prices.
+* #32: The dense `lsap` solver starts from the same preprocessing. It solves
+  uniform costs about twice as fast, geometric costs up to 8% faster, and `qap`'s
+  `Assign` 10–13% faster, but the two-cost class about a third slower. It may
+  also report different dual prices.
+* #86: `klsap` also cites the journal version of Pedersen, Nielsen and Andersen's
+  reoptimization, and its erratum. `-starts` and `starts=` say that seed 0 follows
+  the largest. `bench/README.md` says which QAPLIB instances have been solved since
+  COR@L's last update.
+
 ## v0.8.0
 
 New:

@@ -40,6 +40,17 @@
 //	Technical Report 2005/2, Department of Mathematical Sciences,
 //	University of Aarhus (2005).
 //
-// listed in the book's bibliography as reference [565]. See the lsap
-// documentation for the sources of its dense and sparse solvers.
+// listed in the book's bibliography as reference [565]. Its journal version
+// and an erratum, whose content hasn't been checked here, are:
+//
+//	Christian Roed Pedersen, Lars Relund Nielsen, and Kim Allan Andersen.
+//	"An algorithm for ranking assignments using reoptimization."
+//	Computers & Operations Research 35 (2008): 3714-3726.
+//
+//	Christian Roed Pedersen, Lars Relund Nielsen, and Kim Allan Andersen.
+//	"Erratum to 'An algorithm for ranking assignments using
+//	reoptimization'."
+//	Computers & Operations Research 37 (2010): 426-427.
+//
+// See the lsap documentation for the sources of its dense and sparse solvers.
 package klsap

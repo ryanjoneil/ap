@@ -64,6 +64,14 @@ and extract both into one directory. Then set `AP_QAPLIB` to its absolute path:
 With `AP_QAPLIB` set, `go test ./qap` also checks that the solver accepts every
 instance in the directory.
 
+The best known costs are those of the `.sln` files in `qapsoln.tar.gz`. COR@L's
+pages were last updated in 2012, and some instances they list as open have been
+solved since, at the cost in their `.sln` files: tai30a and sko42 by Fujii et al.
+([arXiv:2101.09629](https://arxiv.org/abs/2101.09629), 2021), and tho40, wil50,
+tai50b and tai60b by Brixius and Goux
+([arXiv:2612.09816](https://arxiv.org/abs/2612.09816), 2026, a preprint). See
+the [literature review](../docs/superpowers/specs/2026-12-20-literature-review.md#5e-qaplib-status).
+
 ## Comparing
 
 To compare two versions, save each one's output and run

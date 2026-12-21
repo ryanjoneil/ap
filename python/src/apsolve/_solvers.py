@@ -180,7 +180,7 @@ def qap(
         iterations: Iterations of the tabu search.
         seed: Random seed of the tabu search, at least 0.
         starts: Run this many tabu searches, at most 1,000,000, with seeds from
-            `seed` up, and keep the best solution.
+            `seed` up, 0 following 2**64 - 1, and keep the best solution.
         heuristic: Run only the tabu search.
         time_limit: Seconds to spend on the exact search, after the tabu search.
             None means no limit, which can take years.

@@ -23,14 +23,14 @@ func TestAssigner(t *testing.T) {
 	checkAssign(t, a, ap.Permutation{3, 0, 2, 1}) // Side effect: optimizes problem.
 	checkCost(t, a, 56)
 	checkDualPrices(t, a, ap.DualPrices[int64]{
-		U: []int64{0, 3, 9, 0},
-		V: []int64{9, 11, 9, 15},
+		U: []int64{0, 13, 15, 3},
+		V: []int64{-1, 8, 3, 15},
 	})
 	checkReducedCosts(t, a, [][]int64{
-		{16, 29, 0, 0},
-		{0, 19, 10, 13},
-		{0, 17, 0, 6},
-		{23, 0, 3, 11},
+		{26, 32, 6, 0},
+		{0, 12, 6, 3},
+		{4, 14, 0, 0},
+		{30, 0, 6, 8},
 	}, nil)
 
 	// Forbid edges, re-optimize, and check.
@@ -44,12 +44,12 @@ func TestAssigner(t *testing.T) {
 	checkAssign(t, a, ap.Permutation{0, 1, 3, 2}) // Side effect: optimizes problem.
 	checkCost(t, a, 100)
 	checkDualPrices(t, a, ap.DualPrices[int64]{
-		U: []int64{16, 22, 21, 19},
-		V: []int64{9, 11, -7, 9},
+		U: []int64{26, 25, 24, 29},
+		V: []int64{-1, 8, -17, 6},
 	})
 	checkReducedCosts(t, a, [][]int64{
-		{0, 13, 0, 0},
-		{0, 0, 7, 0},
+		{0, 6, 0, 0},
+		{0, 0, 14, 0},
 		{0, 5, 0, 0},
 		{4, 0, 0, 0},
 	}, [][]bool{

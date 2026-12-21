@@ -34,21 +34,28 @@
 // See §4.2.2 (Algorithm 4.4, Augment, and Algorithm 4.5, Hungarian_3) for the
 // solve, §4.4.4 (Algorithm 4.11, Three_edge_preprocessing) for the
 // initialization, and §4.9 for APC. The book's bibliography lists the
-// Carpaneto, Martello, and Toth paper as reference [169].
+// Carpaneto, Martello, and Toth paper as reference [169]. Unlike APC, the
+// dense solver is initialized like the sparse one, below: with Jonker and
+// Volgenant's preprocessing, then the second phase of Algorithm 4.11, and
+// Algorithm 4.11 alone where that would overflow.
 //
 // The sparse solver is the shortest path implementation of the Hungarian
 // algorithm in §4.4 of the same book (§4.4.2, Algorithm 4.9, Procedure
 // Shortest_path(k), and Algorithm 4.10, Hungarian_SP), using a binary heap
 // for the Dijkstra search over the adjacency lists of labelled rows. It is
-// initialized with the column-first variant of Basic_preprocessing (§4.1.2,
-// Algorithm 4.1) restricted to existing edges. The book's §4.4.4 and §4.9.1
-// describe the related sparse code LAPJVsp of
+// initialized with the preprocessing of
 //
 //	Roy Jonker and Anton Volgenant.
 //	"A shortest augmenting path algorithm for dense and sparse linear
 //	assignment problems."
 //	Computing 38 (1987): 325-340.
 //
-// listed in the book's bibliography as reference [408]. The sparse solver
-// does not use its preprocessing (§4.4.4, Algorithms 4.12 and 4.13).
+// listed in the book's bibliography as reference [408], as the book gives it
+// in §4.4.4: column reduction, Algorithm 4.12 (Reduction_transfer) and
+// Algorithm 4.13 (Augmenting_row_reduction), restricted to existing edges,
+// and then the second phase of Algorithm 4.11 (Three_edge_preprocessing) for
+// the rows still unassigned. Where that would overflow, it falls back to the
+// column-first variant of Basic_preprocessing (§4.1.2, Algorithm 4.1). The book's §4.4.4 and §4.9.1
+// describe the related sparse code LAPJVsp of the same paper, which the
+// sparse solver otherwise doesn't follow.
 package lsap
