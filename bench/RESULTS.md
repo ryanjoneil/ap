@@ -360,3 +360,58 @@ six builds of each version with `-ldflags=-randlayout=1` to `6`, two runs each,
 give means of 12.68 and 12.72 ms (+0.3%) at k = 10, and 114.9 and 115.5 ms (+0.6%)
 at k = 100. Each version's builds split into a fast group and a slow one, about
 3% apart.
+
+## Sparse rectangular `lsap` (#96)
+
+Date: 2026-12-22. Code: the #96 branch, which solves n×m problems natively in
+the sparse kernel, against `v0.9.0`. Same machine as above; Linux
+7.0.0-48-generic, go1.27.0. Five rounds on an idle machine (load average 0.4 to
+1.1), alternating the two versions, at low priority on one pinned core:
+
+    AP_BENCH_LARGE=1 GOMAXPROCS=1 nice -n 19 taskset -c 4 ./old-lsap.test -test.run '^$' \
+        -test.bench 'LargeSparse|SparseUniform10K|SparseIncremental' -test.count 1 -test.benchmem
+    # and new-lsap.test; then, alternating builds with and without
+    # Augmenting_row_reduction:
+    GOMAXPROCS=1 nice -n 19 taskset -c 4 ./new-lsap.test -test.run '^$' \
+        -test.bench '^BenchmarkRectSparse$' -test.count 1 -test.benchmem
+
+### Native against padding
+
+`BenchmarkRectSparse` times `NewSparseRect` plus `Match` on the uniform class
+with 10 edges per row, against `NewSparse` plus `Assign` on the same problem
+padded to square with dummy rows of zero cost, each joined to every column.
+Medians of 5 runs (10 for padded, which both builds run alike), in
+milliseconds. Native won every run.
+
+| n × m | native | padded | padded / native | native memory | padded memory |
+|---|---|---|---|---|---|
+| 1,000 × 2,000 | 0.279 | 72.8 | 261 | 0.44 MiB | 61.6 MiB |
+| 10,000 × 100,000 | 4.17 | — | — | 7.5 MiB | — |
+
+The padded 10,000 × 100,000 case is left out: its 90,000 complete dummy rows
+would need 9·10⁹ edges.
+
+### Augmenting_row_reduction after row reduction
+
+As in the dense kernel, one pass after row reduction helps. Medians of 5
+alternating runs, in milliseconds:
+
+| n × m | row reduction | + 1 pass | change | separate |
+|---|---|---|---|---|
+| 1,000 × 2,000 | 0.338 | 0.279 | −17% | yes |
+| 10,000 × 100,000 | 4.25 | 4.17 | −1.8% | no |
+
+The kernel keeps one pass.
+
+### Square problems against v0.9.0
+
+Medians, in milliseconds. No run is separated. Memory per operation grows by
+32 or 33 bytes, the larger `sparse` struct.
+
+| benchmark | v0.9.0 | #96 | change | separate |
+|---|---|---|---|---|
+| `SparseUniform10K` | 57.8 | 57.3 | −0.9% | no |
+| `SparseIncremental10Kx100` | 221 | 221 | +0.3% | no |
+| `LargeSparse`, uniform, n = 100,000 | 1,624 | 1,635 | +0.7% | no |
+| `LargeSparse`, geometric, n = 100,000 | 1,897 | 1,902 | +0.3% | no |
+| `LargeSparse`, two-cost, n = 100,000 | 48,545 | 48,247 | −0.6% | no |

@@ -60,14 +60,31 @@ import (
 //     n·A fits in T, and otherwise counts the carries of wrapping additions,
 //     failing only if the total doesn't fit (see assign). A failed check sets
 //     the sticky overflow flag, and assign returns ap.ErrOverflow.
+//   - The book's algorithms solve square problems. Here the kernel has n rows
+//     and cols ≥ n columns, and assigns every row, which solves the
+//     rectangular LSAP of book §5.4.4 without the cols − n dummy rows that
+//     the book uses to make it square. Book §5.4.4 cites rectangular
+//     algorithms, among them Bijsterbosch and Volgenant's (reference [99]),
+//     and Crouse (2016) is on implementing them (see doc.go). This kernel
+//     ports neither, but follows the argument of the dense kernel's solve:
+//     the search ends at the first unassigned column it scans, which is
+//     right provided every unassigned column has the same price, 0. The dual
+//     update lowers v only on scanned columns, which are assigned, and
+//     assigned columns stay assigned, so the rule holds once it holds at the
+//     start. A square problem is initialized and solved exactly as before. A
+//     rectangular one starts from initializeRect, which allows columns with
+//     no edges, and after a fix that frees a column with a price other than
+//     0, re-solves from scratch (see restart).
 type sparse[T ap.Integer] struct {
 	maxT T   // Largest value of T, cached for the search
-	n    int // n of assignment problem
+	n    int // Number of rows, each of which is assigned
+	cols int // Number of columns, at least n
 
 	b        T    // Margin: every |u[i]| and |v[j]| is at most b
 	l        T    // Label cap: every label the search scans is at most l
 	overflow bool // True once solving would overflow T; sticky
 	sumFits  bool // True if n·A fits in T, so that no cost sum overflows
+	cold     bool // True once a fix frees a column with v[j] ≠ 0; see restart
 	z        T    // Objective value
 
 	g       *graph.CSR // Edges; shared between copies and never modified
@@ -83,9 +100,10 @@ type sparse[T ap.Integer] struct {
 	rowEdge []int // rowEdge[i] = edge (i, rowMate[i]), if rowMate[i] ≥ 0
 	colMate []int // colMate[j] = row assigned to column j, -1 if unassigned
 
-	// infeasible is set when some row has no augmenting path, when a row or
-	// column has no edges, or when the fixes conflict. Fixes only shrink the
-	// problem, so it stays set. It and overflow are never both set.
+	// infeasible is set when some row has no augmenting path, when a row has
+	// no edges, or a column has none in a square problem, or when the fixes
+	// conflict. Fixes only shrink the problem, so it stays set. It and
+	// overflow are never both set.
 	infeasible bool
 
 	// Scratch space for augment, allocated on the first call to assign. Between
@@ -99,22 +117,31 @@ type sparse[T ap.Integer] struct {
 	heap    minHeap[T] // Unscanned columns by (dist, column)
 }
 
-// newSparse builds a sparse kernel for an n×n problem with the given edges
-// and initializes it. See NewSparse for the errors it returns. If
-// initializing would overflow T, newSparse still succeeds, and assign returns
-// ap.ErrOverflow.
-func newSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*sparse[T], error) {
-	if n < 1 {
-		return nil, fmt.Errorf("lsap: n = %d; want n ≥ 1", n)
+// newSparse builds a sparse kernel for a problem with the given edges, rows
+// rows and cols ≥ rows columns, and initializes it. See NewSparse and
+// NewSparseRect for the errors it returns. It checks the size of a square
+// problem, with NewSparse's messages, which name n; NewSparseRect checks the
+// sizes of a rectangular one. If initializing would overflow T, newSparse
+// still succeeds, and assign returns ap.ErrOverflow.
+func newSparse[T ap.Integer](rows, cols int, edges []ap.Edge[T]) (*sparse[T], error) {
+	var g *graph.CSR
+	var c []T
+	var err error
+	if n := rows; n == cols {
+		if n < 1 {
+			return nil, fmt.Errorf("lsap: n = %d; want n ≥ 1", n)
+		}
+		if n > math.MaxInt32 {
+			return nil, fmt.Errorf("lsap: n = %d is larger than the limit of %d", n, math.MaxInt32)
+		}
+		g, c, err = graph.FromEdges(n, edges)
+	} else {
+		g, c, err = graph.FromEdgesRect(rows, cols, edges)
 	}
-	if n > math.MaxInt32 {
-		return nil, fmt.Errorf("lsap: n = %d is larger than the limit of %d", n, math.MaxInt32)
-	}
-
-	g, c, err := graph.FromEdges(n, edges)
 	if err != nil {
 		return nil, fmt.Errorf("lsap: %w", err)
 	}
+	n := rows
 
 	maxT, minT := intmath.MaxOf[T](), intmath.MinOf[T]()
 	var bigA T // max |c[e]| over all edges
@@ -128,13 +155,14 @@ func newSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*sparse[T], error) {
 	a := &sparse[T]{
 		maxT:    maxT,
 		n:       n,
+		cols:    cols,
 		g:       g,
 		c:       c,
 		u:       make([]T, n),
-		v:       make([]T, n),
+		v:       make([]T, cols),
 		rowMate: make([]int, n),
 		rowEdge: make([]int, n),
-		colMate: make([]int, n),
+		colMate: make([]int, cols),
 	}
 	a.b, a.l = a.margin(bigA)
 	_, a.sumFits = intmath.MulInt(bigA, n)
@@ -182,6 +210,15 @@ func newSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*sparse[T], error) {
 // No cost is the smallest value of T, so A ≤ maxT and maxT − A − 1 doesn't
 // overflow. If A = maxT, then there is no margin, and margin returns −1 for
 // both, so that every check fails.
+//
+// None of this depends on the number of rows or columns, so the bounds hold
+// as they are for a rectangular problem, n rows by cols > n columns: each is
+// on one cost, one label and one or two dual prices, and a label is bounded
+// by l, not by the length of its path. initializeRect and restart check each
+// price they set against b, as initialize does. The only bound that counts
+// terms is the objective's, which sums one cost per row: n of them, the
+// number of pairs, whichever side is larger. So sumFits and the carry count
+// of assign use n.
 func (a *sparse[T]) margin(bigA T) (b, l T) {
 	if bigA == a.maxT {
 		return -1, -1
@@ -196,29 +233,39 @@ func (a *sparse[T]) inMargin(x T) bool {
 }
 
 // initialize finds feasible dual prices and a partial assignment that satisfy
-// complementary slackness. It marks the problem infeasible if any row or
-// column has no edges, and does no arithmetic in that case, so that
-// infeasibility takes precedence over overflow. Otherwise it uses Jonker and
-// Volgenant's preprocessing, and Basic_preprocessing if that fails.
+// complementary slackness. It marks the problem infeasible if any row has no
+// edges, or, in a square problem, any column, and does no arithmetic in that
+// case, so that infeasibility takes precedence over overflow. In a
+// rectangular problem a column with no edges is simply never assigned.
+// Otherwise a square problem uses Jonker and Volgenant's preprocessing, and
+// Basic_preprocessing if that fails, and a rectangular one initializeRect.
 func (a *sparse[T]) initialize() {
 	g := a.g
 	for i := 0; i < a.n; i++ {
 		a.rowMate[i] = -1
-		a.colMate[i] = -1
 		if g.Start[i] == g.Start[i+1] {
 			a.infeasible = true
 		}
 	}
-	seen := make([]bool, a.n) // seen[j] = true if column j has an edge
-	for _, j := range g.Adj {
-		seen[j] = true
+	for j := range a.colMate {
+		a.colMate[j] = -1
 	}
-	for _, s := range seen {
-		if !s {
-			a.infeasible = true
+	if a.n == a.cols {
+		seen := make([]bool, a.n) // seen[j] = true if column j has an edge
+		for _, j := range g.Adj {
+			seen[j] = true
+		}
+		for _, s := range seen {
+			if !s {
+				a.infeasible = true
+			}
 		}
 	}
 	if a.infeasible {
+		return
+	}
+	if a.n < a.cols {
+		a.initializeRect()
 		return
 	}
 
@@ -464,6 +511,111 @@ func (a *sparse[T]) augmentingRowReduction() bool {
 	return true
 }
 
+// initializeRect is initialize for a rectangular problem, with fewer rows than
+// columns. It runs rowReduction, then one pass of Augmenting_row_reduction
+// (book §4.4.4, Algorithm 4.13), and sets u from the result as preprocess
+// does. If a dual price would leave the margin, it starts again from
+// rowReduction alone. It expects u and v to be 0, and rowMate and colMate to
+// be −1. Every row has an edge.
+//
+// As a departure from the source, which runs Augmenting_row_reduction after
+// column reduction and Reduction_transfer on a square matrix, it runs here
+// after row reduction on a rectangular one, as in the dense kernel (see its
+// initializeRect). It still keeps every free column at price 0, as the search
+// needs (see sparse): it lowers v[j] only for the column j it assigns, and
+// assigned columns stay assigned. See bench/RESULTS.md for what one pass
+// gains over rowReduction alone.
+func (a *sparse[T]) initializeRect() {
+	if a.rowReduction(); a.overflow {
+		return
+	}
+	if a.augmentingRowReduction() && a.setRowPrices() {
+		return
+	}
+	for i := range a.n {
+		a.u[i], a.rowMate[i] = 0, -1
+	}
+	for j := range a.cols {
+		a.v[j], a.colMate[j] = 0, -1
+	}
+	a.rowReduction()
+}
+
+// setRowPrices sets u[i] = c(i, rowMate[i]) − v[rowMate[i]] for each assigned
+// row, and the smallest reduced cost over the row's edges for each unassigned
+// one, as the end of preprocess does. It returns false if one is outside the
+// margin. Every row has an edge.
+func (a *sparse[T]) setRowPrices() bool {
+	g, c, v := a.g, a.c, a.v
+	for i := range a.n {
+		var ui T
+		if j := a.rowMate[i]; j >= 0 {
+			ui = c[a.rowEdge[i]] - v[j]
+		} else {
+			lo, hi := g.Start[i], g.Start[i+1]
+			ui = c[lo] - v[g.Adj[lo]]
+			for e := lo + 1; e < hi; e++ {
+				ui = min(ui, c[e]-v[g.Adj[e]])
+			}
+		}
+		if !a.inMargin(ui) {
+			return false
+		}
+		a.u[i] = ui
+	}
+	return true
+}
+
+// rowReduction starts a rectangular problem, with fewer rows than columns. It
+// sets each row's dual price u[i] to its smallest cost, and assigns the row to
+// the lowest free column where that cost lies, if any. It expects v to be 0,
+// so the prices are feasible, every column price is 0, and every free column
+// has price 0, as the search needs (see sparse). It skips required rows, which
+// restart has already assigned, and removed edges and edges into required
+// columns. It sets infeasible if a row has no edge left, and overflow if
+// some u[i] is outside the margin, and stops at the first of either.
+//
+// Column reduction, which starts a square problem (see preprocess), would set
+// a free column's price to its column minimum, so a rectangular problem starts
+// from the row reduction of Basic_preprocessing (book §4.1.2, Algorithm 4.1)
+// instead.
+func (a *sparse[T]) rowReduction() {
+	g, c := a.g, a.c
+	removed, fixRow := a.removed, a.fixRow // nil if none
+	live := func(e int) bool {
+		return (removed == nil || !removed[e]) && (fixRow == nil || fixRow[g.Adj[e]] < 0)
+	}
+	for i := range a.n {
+		if a.fixCol != nil && a.fixCol[i] >= 0 {
+			continue
+		}
+		lo, hi := g.Start[i], g.Start[i+1]
+		first := -1 // First edge of smallest cost
+		for e := lo; e < hi; e++ {
+			if live(e) && (first < 0 || c[e] < c[first]) {
+				first = e
+			}
+		}
+		if first < 0 {
+			a.infeasible = true
+			return
+		}
+		ui := c[first]
+		if !a.inMargin(ui) {
+			a.overflow = true
+			return
+		}
+		a.u[i] = ui
+		// Columns are sorted within a row, so this takes the lowest index.
+		for e := first; e < hi; e++ {
+			if j := g.Adj[e]; c[e] == ui && a.colMate[j] < 0 && live(e) {
+				a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
+				break
+			}
+		}
+	}
+}
+
 // basicPreprocessing is Basic_preprocessing (book §4.1.2, Algorithm 4.1)
 // restricted to existing edges, in the column-first order the book mentions
 // as an alternative: column reduction, then row reduction, then each row takes
@@ -525,7 +677,13 @@ func (a *sparse[T]) basicPreprocessing() {
 // and equals z, exactly when carry = 0: if carry ≥ 1, the total is at least
 // minT + 2^w = maxT + 1, and if carry ≤ −1, at most maxT − 2^w = minT − 1.
 // |carry| ≤ n, so carry can't overflow.
+//
+// If a fix has set cold, assign first calls restart, which can find the
+// problem infeasible or overflowing.
 func (a *sparse[T]) assign() ([]int, error) {
+	if a.cold && !a.infeasible && !a.overflow {
+		a.restart()
+	}
 	if a.infeasible {
 		return nil, ap.ErrInfeasible
 	}
@@ -533,9 +691,9 @@ func (a *sparse[T]) assign() ([]int, error) {
 		return nil, ap.ErrOverflow
 	}
 	if a.dist == nil {
-		a.dist = make([]T, a.n)
-		a.pred = make([]int, a.n)
-		a.done = make([]bool, a.n)
+		a.dist = make([]T, a.cols)
+		a.pred = make([]int, a.cols)
+		a.done = make([]bool, a.cols)
 		for j := range a.dist {
 			a.dist[j] = a.maxT
 		}
@@ -763,7 +921,7 @@ func (a *sparse[T]) reducedCost(i, j int) (T, bool) {
 // conflict sets infeasible, unless overflow is already set, and changes
 // nothing else.
 func (a *sparse[T]) fix(i, j int, value bool) {
-	if i < 0 || i >= a.n || j < 0 || j >= a.n {
+	if i < 0 || i >= a.n || j < 0 || j >= a.cols {
 		return
 	}
 	if value {
@@ -810,15 +968,18 @@ func (a *sparse[T]) require(i, j int) {
 	}
 	if a.fixCol == nil {
 		a.fixCol = make([]int, a.n)
-		a.fixRow = make([]int, a.n)
+		a.fixRow = make([]int, a.cols)
 		for k := range a.fixCol {
 			a.fixCol[k] = -1
+		}
+		for k := range a.fixRow {
 			a.fixRow[k] = -1
 		}
 	}
 
 	if k := a.rowMate[i]; k >= 0 && k != j {
 		a.colMate[k] = -1
+		a.freed(k)
 	}
 	if r := a.colMate[j]; r >= 0 && r != i {
 		a.rowMate[r] = -1
@@ -857,7 +1018,54 @@ func (a *sparse[T]) remove(i, j int) {
 	if a.rowMate[i] == j {
 		a.rowMate[i] = -1
 		a.colMate[j] = -1
+		a.freed(j)
 	}
+}
+
+// freed is called when a fix unassigns column j. In a rectangular problem,
+// the search needs every unassigned column to have the same price, 0, which
+// it never changes (see sparse). If v[j] ≠ 0, freed sets cold, so that assign
+// calls restart. A square problem reassigns column j, so it needs no rule.
+func (a *sparse[T]) freed(j int) {
+	if a.n < a.cols && a.v[j] != 0 {
+		a.cold = true
+	}
+}
+
+// restart clears the dual prices and the assignment, keeping the removed and
+// required edges, and starts again from rowReduction. Each required edge
+// (i, j) is reassigned with u[i] = c(i, j), its reduced cost 0 at v[j] = 0,
+// which restart checks against the margin. assign calls it after a fix frees
+// a column with a price other than 0, which only happens in a rectangular
+// problem (see freed).
+//
+// This is the design's simple rule for such fixes: re-solve from scratch.
+// Afterwards v = 0, so every free column has price 0, as the search needs;
+// every other row has its smallest available cost as u[i], so the prices are
+// feasible; and every required edge has reduced cost 0. Unlike
+// initializeRect, it skips Augmenting_row_reduction, which knows nothing of
+// removed or required edges. A row left with no available edge sets
+// infeasible (see rowReduction). The labels of required columns stay minT.
+func (a *sparse[T]) restart() {
+	a.cold = false
+	for j := range a.cols {
+		a.v[j], a.colMate[j] = 0, -1
+	}
+	for i := range a.n {
+		a.u[i], a.rowMate[i] = 0, -1
+	}
+	for i, j := range a.fixCol {
+		if j < 0 {
+			continue
+		}
+		e := a.g.Find(i, j)
+		if !a.inMargin(a.c[e]) {
+			a.overflow = true
+			return
+		}
+		a.u[i], a.rowMate[i], a.rowEdge[i], a.colMate[j] = a.c[e], j, e, i
+	}
+	a.rowReduction()
 }
 
 // copy shares the graph and costs, which are never modified, and clones the
@@ -877,10 +1085,12 @@ func (a *sparse[T]) copy() kernel[T] {
 	return &sparse[T]{
 		maxT:       a.maxT,
 		n:          a.n,
+		cols:       a.cols,
 		b:          a.b,
 		l:          a.l,
 		overflow:   a.overflow,
 		sumFits:    a.sumFits,
+		cold:       a.cold,
 		z:          a.z,
 		g:          a.g,
 		c:          a.c,

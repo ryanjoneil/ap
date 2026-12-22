@@ -3,14 +3,16 @@ package lsap
 import (
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/ryanjoneil/ap"
+	"github.com/ryanjoneil/ap/internal/graph"
 )
 
 // LSAP is a linear sum assignment problem solver. Create one with [New] for a
-// complete cost matrix, or with [NewSparse] for a sparse edge list. A dense
-// cost matrix may be rectangular, n×m: then the solver assigns min(n, m)
-// pairs, and Match reports them.
+// complete cost matrix, or with [NewSparse] or [NewSparseRect] for a sparse
+// edge list. A problem may be rectangular, n×m: then the solver assigns
+// min(n, m) pairs, and Match reports them.
 //
 // One can fix edges, forbidding or requiring them with Fix, before or after
 // solving with Assign or Match. After a solve, the next one re-optimizes
@@ -88,7 +90,7 @@ func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
 //
 // Reset reuses the solver's memory where it can, so solving many small problems
 // with one solver is faster than calling New for each. A solver created with
-// [NewSparse] becomes a dense one. Copies made earlier are unaffected.
+// [NewSparse] or [NewSparseRect] becomes a dense one. Copies made earlier are unaffected.
 func (a *LSAP[T]) Reset(costs [][]T) error {
 	if len(costs) == 0 || len(costs[0]) == 0 {
 		return errors.New("lsap: empty cost matrix")
@@ -122,6 +124,7 @@ func (a *LSAP[T]) Reset(costs [][]T) error {
 // Assign returns [ap.ErrInfeasible] if the edges admit no perfect assignment.
 // NewSparse copies edges, so later changes to edges don't affect the solver,
 // and the solver never modifies edges. The order of edges does not matter.
+// For a rectangular problem, use [NewSparseRect].
 //
 // NewSparse returns an error if n < 1, if n > math.MaxInt32 (the search
 // stores column indices as int32), if an edge is out of range or duplicated,
@@ -134,11 +137,68 @@ func (a *LSAP[T]) Reset(costs [][]T) error {
 // that case. To keep a solver to fall back on, call Copy before Assign or
 // Fix.
 func NewSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*LSAP[T], error) {
-	s, err := newSparse(n, edges)
+	s, err := newSparse(n, n, edges)
 	if err != nil {
 		return nil, err
 	}
 	return &LSAP[T]{k: s, nU: n, nV: n, card: n}, nil
+}
+
+// NewSparseRect returns a solver for the nU×nV problem whose allowed edges are
+// given by edges, as [NewSparse] does for a square one; NewSparse(n, edges) is
+// NewSparseRect(n, n, edges). The solver assigns every element of the smaller
+// side, s = min(nU, nV) pairs, at least cost, and Match reports them. An
+// element of the larger side may have no edges, but Match returns
+// [ap.ErrInfeasible] if the edges admit no assignment of s pairs.
+//
+// NewSparseRect returns an error if nU < 1 or nV < 1, if either is larger
+// than math.MaxInt32, if an edge is out of range or duplicated, or if a cost
+// is the smallest or largest value of T. For a square problem, the errors are
+// NewSparse's.
+func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], error) {
+	if nU == nV {
+		return NewSparse(nU, edges)
+	}
+	for _, size := range []struct {
+		name string
+		n    int
+	}{{"nu", nU}, {"nv", nV}} {
+		if size.n < 1 {
+			return nil, fmt.Errorf("lsap: %s = %d; want %s ≥ 1", size.name, size.n, size.name)
+		}
+		if size.n > math.MaxInt32 {
+			return nil, fmt.Errorf("lsap: %s = %d is larger than the limit of %d", size.name, size.n, math.MaxInt32)
+		}
+	}
+
+	// The kernel's rows are the smaller side, which is fully assigned. To
+	// transpose, swap U and V in a copy of the edges, after checking their
+	// range here, and swap a duplicate edge back, so that an error names the
+	// caller's indices.
+	transposed := nU > nV
+	rows, cols := nU, nV
+	if transposed {
+		rows, cols = nV, nU
+		swapped := make([]ap.Edge[T], len(edges))
+		for i, e := range edges {
+			if e.U < 0 || e.U >= nU || e.V < 0 || e.V >= nV {
+				return nil, fmt.Errorf(
+					"lsap: edge %d (%d, %d) out of range for nu = %d, nv = %d",
+					i, e.U, e.V, nU, nV,
+				)
+			}
+			swapped[i] = ap.Edge[T]{U: e.V, V: e.U, Cost: e.Cost}
+		}
+		edges = swapped
+	}
+	s, err := newSparse(rows, cols, edges)
+	if d := (*graph.DuplicateError)(nil); transposed && errors.As(err, &d) {
+		return nil, fmt.Errorf("lsap: %w", &graph.DuplicateError{U: d.V, V: d.U})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &LSAP[T]{k: s, nU: nU, nV: nV, card: rows, transposed: transposed}, nil
 }
 
 // Assign returns an optimal assignment that contains every required edge. It
@@ -253,9 +313,10 @@ func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
 // after which one can fix edges of the resulting assignment and re-solve in
 // O(n²) time per unassigned row. For a solver created with NewSparse with m
 // edges, these are O(n·m·log m) and O(m·log m) time. For an s×L or L×s
-// rectangular solver created with New, s ≤ L, they are O(s²·L) and O(s·L),
-// except that a Fix that leaves an element of the larger side unassigned with
-// a dual price other than 0 makes the next solve start again from scratch.
+// rectangular solver, s ≤ L, they are O(s²·L) and O(s·L) if created with New,
+// and O(s·m·log m) and O(m·log m) if created with NewSparseRect, except that a
+// Fix that leaves an element of the larger side unassigned with a dual price
+// other than 0 makes the next solve start again from scratch.
 func (a *LSAP[T]) Fix(u, v int, value bool) {
 	if a.transposed {
 		u, v = v, u

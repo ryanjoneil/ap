@@ -27,6 +27,17 @@ type CSR struct {
 // CLIs show them to users. They name the solver's own fields (n for a square
 // problem, nu and nv for a bipartite graph).
 
+// DuplicateError reports an edge (U, V) given more than once. A solver that
+// builds the graph of a transposed problem can swap U and V back, so that the
+// error names its caller's indices.
+type DuplicateError struct {
+	U, V int
+}
+
+func (e *DuplicateError) Error() string {
+	return fmt.Sprintf("duplicate edge (%d, %d)", e.U, e.V)
+}
+
 // checkSize returns an error if size, the value of the named field, is less
 // than 1.
 func checkSize(field string, size int) error {
@@ -81,7 +92,7 @@ func build(nU, nV, m int, dims string, uv func(i int) (int, int)) (*CSR, []int, 
 	for u := 0; u < nU; u++ {
 		for k := start[u] + 1; k < start[u+1]; k++ {
 			if adj[k] == adj[k-1] {
-				return nil, nil, fmt.Errorf("duplicate edge (%d, %d)", u, adj[k])
+				return nil, nil, &DuplicateError{U: u, V: adj[k]}
 			}
 		}
 	}
@@ -146,8 +157,25 @@ func FromEdges[T ap.Integer](n int, edges []ap.Edge[T]) (*CSR, []T, error) {
 	if err := checkSize("n", n); err != nil {
 		return nil, nil, err
 	}
-	dims := fmt.Sprintf("n = %d", n)
-	g, order, err := build(n, n, len(edges), dims, func(i int) (int, int) { return edges[i].U, edges[i].V })
+	return fromEdges(n, n, fmt.Sprintf("n = %d", n), edges)
+}
+
+// FromEdgesRect builds an nU x nV graph from weighted edges. The returned
+// costs are parallel to Adj. It reports an error for an empty graph, an
+// out-of-range endpoint or a duplicate edge, naming the sizes nu and nv.
+func FromEdgesRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*CSR, []T, error) {
+	if err := checkSize("nu", nU); err != nil {
+		return nil, nil, err
+	}
+	if err := checkSize("nv", nV); err != nil {
+		return nil, nil, err
+	}
+	return fromEdges(nU, nV, fmt.Sprintf("nu = %d, nv = %d", nU, nV), edges)
+}
+
+// fromEdges is FromEdges and FromEdgesRect after the size checks.
+func fromEdges[T ap.Integer](nU, nV int, dims string, edges []ap.Edge[T]) (*CSR, []T, error) {
+	g, order, err := build(nU, nV, len(edges), dims, func(i int) (int, int) { return edges[i].U, edges[i].V })
 	if err != nil {
 		return nil, nil, err
 	}
