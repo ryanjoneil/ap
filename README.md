@@ -53,7 +53,9 @@ much faster for large dense problems.
 
 ### `lsap`
 
-`lsap` reads a square cost matrix and writes an optimal permutation and cost.
+`lsap` reads a cost matrix, square or rectangular, and writes an optimal
+permutation (or, if the answer isn't a full square assignment, a matching) and
+cost. `-k` asks for exactly that many pairs.
 
 ```bash
 cat <<EOF | lsap | jq
@@ -119,13 +121,18 @@ lsap -h
 ```
 
 ```text
-lsap solves linear sum assignment problems, given a square cost matrix.
+lsap solves linear sum assignment problems, given a cost matrix
+that need not be square.
 
 Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
-a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
-unless -scale s is given, which multiplies each cost by s and rounds it to an
-integer. Reported costs, dual prices and reduced costs are divided by s.
-The output has a "status" of "optimal" or "infeasible".
+a JSON object {"n": N, "edges": [[u, v, cost], ...]} or, if the sides differ
+in size, {"nu": NU, "nv": NV, "edges": [[u, v, cost], ...]}. Costs must be
+integers unless -scale s is given, which multiplies each cost by s and rounds
+it to an integer. Reported costs, dual prices and reduced costs are divided
+by s.
+The output has a "status" of "optimal" or "infeasible". A full square
+assignment is a "permutation". Any other answer is a "matching", the column
+of each row or -1, and -cycles and -matrix are ignored.
 
 Usage:
 
@@ -146,6 +153,8 @@ Flags:
     	output cyclic assignment form
   -dual
     	output dual prices
+  -k int
+    	assign exactly this many pairs (0 = as many as possible)
   -matrix
     	output matrix assignment form
   -rc
