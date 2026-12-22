@@ -308,6 +308,7 @@ func TestNewErrors(t *testing.T) {
 		"empty":        func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{}, 1) },
 		"ragged":       func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{{1, 2}, {3}}, 1) },
 		"not square":   func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{{1, 2}}, 1) },
+		"no columns":   func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{{}}, 1) },
 		"sparse n = 0": func() (*klsap.KLSAP[int], error) { return klsap.NewSparse(0, edges, 1) },
 		"sparse range": func() (*klsap.KLSAP[int], error) { return klsap.NewSparse(1, []ap.Edge[int]{{U: 1}}, 1) },
 	} {
@@ -322,6 +323,11 @@ func TestNewErrors(t *testing.T) {
 	}
 	if _, err := klsap.New([][]int64{{1, 2}}, 1); err == nil || !strings.Contains(err.Error(), "not square") {
 		t.Errorf("1×2: got %v; want a not-square error", err)
+	}
+	for _, c := range [][][]int64{{}, {{}}} {
+		if _, err := klsap.New(c, 1); err == nil || err.Error() != "klsap: lsap: empty cost matrix" {
+			t.Errorf("%v: got %v; want the empty-matrix error", c, err)
+		}
 	}
 }
 

@@ -276,6 +276,15 @@ func TestRectShapes(t *testing.T) {
 			t.Errorf("%v: got %v; want an empty-matrix error", c, err)
 		}
 	}
+	// M = 1·(42 + 43) + 42 + 1 = 128 overflows int8.
+	if _, err := lsap.New([][]int8{{-43, 42, 0}}); err == nil ||
+		err.Error() != "lsap: cost range [-43, 42] is too wide for int8 with a 1×3 matrix" {
+		t.Errorf("too wide 1×3: got %v", err)
+	}
+	if _, err := lsap.New([][]int8{{-43}, {42}, {0}}); err == nil ||
+		err.Error() != "lsap: cost range [-43, 42] is too wide for int8 with a 3×1 matrix" {
+		t.Errorf("too wide 3×1: got %v", err)
+	}
 	if _, err := lsap.New([][]int64{{1, 2}, {3}}); err == nil ||
 		err.Error() != "lsap: cost matrix is ragged: row 1 has 1 costs; want 2" {
 		t.Errorf("ragged: got %v", err)

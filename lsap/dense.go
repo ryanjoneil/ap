@@ -112,6 +112,12 @@ func (a *dense[T]) reset(costs [][]T, transpose bool) error {
 	maxT := intmath.MaxOf[T]()
 	m, ok := bigM(n, minC, maxC)
 	if !ok || m == maxT || minC == intmath.MinOf[T]() {
+		if n != cols {
+			return fmt.Errorf(
+				"lsap: cost range [%d, %d] is too wide for %T with a %d×%d matrix",
+				minC, maxC, minC, len(costs), len(costs[0]),
+			)
+		}
 		return fmt.Errorf(
 			"lsap: cost range [%d, %d] is too wide for %T with n = %d",
 			minC, maxC, minC, n,

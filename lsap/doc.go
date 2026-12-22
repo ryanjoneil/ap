@@ -78,7 +78,7 @@
 // Volgenant's rectangular adaptation of LAPJV, reference [99] in the book's
 // bibliography:
 //
-//	J. Bijsterbosch and A. Volgenant.
+//	J. Bijsterbosch and A.T. Volgenant.
 //	"Solving the rectangular assignment problem and applications."
 //	Annals of Operations Research 181 (2010): 443-462.
 //

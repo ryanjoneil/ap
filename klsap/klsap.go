@@ -42,9 +42,9 @@ func New[T ap.Integer](costs [][]T, k int) (*KLSAP[T], error) {
 		return nil, errors.New("klsap: k must be at least 1")
 	}
 	// lsap.New accepts rectangular matrices, but a ranking is of square
-	// assignments only.
+	// assignments only. An empty matrix is left for lsap.New to report.
 	for u, row := range costs {
-		if len(row) != len(costs) {
+		if len(row) != len(costs) && len(costs[0]) > 0 {
 			return nil, fmt.Errorf(
 				"klsap: cost matrix not square: row %d has %d costs; want %d",
 				u, len(row), len(costs),

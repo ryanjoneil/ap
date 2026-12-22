@@ -8,10 +8,6 @@ problem (QAP); and for ranking the k best LSAP assignments (k-best LSAP). More
 details about these can be found in:
 
 ```text
-J. Bijsterbosch and A. Volgenant.
-"Solving the rectangular assignment problem and applications."
-Annals of Operations Research 181 (2010): 443-462.
-
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
 "Assignment Problems - Revised Reprint."
 Society for Industrial and Applied Mathematics (2012).
@@ -729,7 +725,7 @@ Burkard–Karisch–Rendl, Goldberg–Kennedy, Machol–Wien and Nugent–Vollma
 papers are the sources of instances used by the benchmarks.
 
 ```text
-J. Bijsterbosch and A. Volgenant.
+J. Bijsterbosch and A.T. Volgenant.
 "Solving the rectangular assignment problem and applications."
 Annals of Operations Research 181 (2010): 443-462.
 
