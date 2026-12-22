@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/ryanjoneil/ap"
+	"github.com/ryanjoneil/ap/internal/graph"
 )
 
 // LSAP is a linear sum assignment problem solver. Create one with [New] for a
@@ -172,7 +173,8 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 
 	// The kernel's rows are the smaller side, which is fully assigned. To
 	// transpose, swap U and V in a copy of the edges, after checking their
-	// range here, so that an error names the caller's indices.
+	// range here, and swap a duplicate edge back, so that an error names the
+	// caller's indices.
 	transposed := nU > nV
 	rows, cols := nU, nV
 	if transposed {
@@ -190,6 +192,9 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 		edges = swapped
 	}
 	s, err := newSparse(rows, cols, edges)
+	if d := (*graph.DuplicateError)(nil); transposed && errors.As(err, &d) {
+		return nil, fmt.Errorf("lsap: %w", &graph.DuplicateError{U: d.V, V: d.U})
+	}
 	if err != nil {
 		return nil, err
 	}

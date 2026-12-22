@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,14 @@ func TestFromEdgesRect(t *testing.T) {
 	if g.NU != 2 || g.NV != 4 || !slices.Equal(g.Start, []int{0, 1, 3}) || !slices.Equal(g.Adj, []int{2, 0, 3}) ||
 		!slices.Equal(c, []int64{12, 15, 11}) {
 		t.Errorf("got %+v %v", g, c)
+	}
+}
+
+func TestDuplicateError(t *testing.T) {
+	_, _, err := FromEdgesRect(3, 2, []ap.Edge[int]{{U: 2, V: 1}, {U: 0, V: 0}, {U: 2, V: 1}})
+	var d *DuplicateError
+	if !errors.As(err, &d) || d.U != 2 || d.V != 1 || err.Error() != "duplicate edge (2, 1)" {
+		t.Errorf("got %#v", err)
 	}
 }
 

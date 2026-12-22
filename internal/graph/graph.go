@@ -27,6 +27,17 @@ type CSR struct {
 // CLIs show them to users. They name the solver's own fields (n for a square
 // problem, nu and nv for a bipartite graph).
 
+// DuplicateError reports an edge (U, V) given more than once. A solver that
+// builds the graph of a transposed problem can swap U and V back, so that the
+// error names its caller's indices.
+type DuplicateError struct {
+	U, V int
+}
+
+func (e *DuplicateError) Error() string {
+	return fmt.Sprintf("duplicate edge (%d, %d)", e.U, e.V)
+}
+
 // checkSize returns an error if size, the value of the named field, is less
 // than 1.
 func checkSize(field string, size int) error {
@@ -81,7 +92,7 @@ func build(nU, nV, m int, dims string, uv func(i int) (int, int)) (*CSR, []int, 
 	for u := 0; u < nU; u++ {
 		for k := start[u] + 1; k < start[u+1]; k++ {
 			if adj[k] == adj[k-1] {
-				return nil, nil, fmt.Errorf("duplicate edge (%d, %d)", u, adj[k])
+				return nil, nil, &DuplicateError{U: u, V: adj[k]}
 			}
 		}
 	}

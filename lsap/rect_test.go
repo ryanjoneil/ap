@@ -612,12 +612,11 @@ func TestRectSparseErrors(t *testing.T) {
 		{3, 2, []ap.Edge[int64]{{U: 0, V: 1}, {U: 0, V: 2}}, "lsap: edge 1 (0, 2) out of range for nu = 3, nv = 2"},
 		{3, 2, []ap.Edge[int64]{{U: 3, V: 0}}, "lsap: edge 0 (3, 0) out of range for nu = 3, nv = 2"},
 		{2, 3, []ap.Edge[int64]{{U: 1, V: 2}, {U: 1, V: 2}}, "lsap: duplicate edge (1, 2)"},
-		// Transposed: only the range is checked in the caller's indices.
-		{3, 2, []ap.Edge[int64]{{U: 2, V: 1}, {U: 2, V: 1}}, "lsap: duplicate edge"},
+		{3, 2, []ap.Edge[int64]{{U: 2, V: 1}, {U: 2, V: 1}}, "lsap: duplicate edge (2, 1)"},
 		{2, 2, []ap.Edge[int64]{{U: 0, V: 2}}, "lsap: edge 0 (0, 2) out of range for n = 2"}, // NewSparse's message
 	} {
 		_, err := lsap.NewSparseRect(tc.nU, tc.nV, tc.edges)
-		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+		if err == nil || err.Error() != tc.want {
 			t.Errorf("%d×%d %v: got %v; want %q", tc.nU, tc.nV, tc.edges, err, tc.want)
 		}
 	}
