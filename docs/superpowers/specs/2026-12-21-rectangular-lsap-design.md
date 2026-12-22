@@ -156,7 +156,10 @@ the same rule.
   [overflow design](2026-11-26-lsap-overflow-design.md) carry over with n
   replaced by the larger side wherever it bounds a sum of costs. The builder
   rechecks each bound.
-- **Cost of a forbidden edge:** `bigM` uses the larger side in place of n.
+- **Cost of a forbidden edge:** `bigM` uses s, the number of pairs, in place of
+  n. An assignment without M costs at most s·maxC, and one with M at least
+  M + (s − 1)·minC, so s suffices and accepts more costs than the larger side
+  would. (Changed from the larger side in the dense rectangular PR, #94.)
 
 ### k-cardinality
 

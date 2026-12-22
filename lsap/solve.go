@@ -5,6 +5,16 @@ package lsap
 // Carpaneto, Martello, and Toth (1988). It stops early if path sets
 // a.overflow. As a departure from APC, it doesn't compute the objective value;
 // assign does that without overflow.
+//
+// As a departure from APC, the problem may have more columns than rows, the
+// rectangular LSAP of book §5.4.4, and solve assigns every row. Its dual has
+// v[j] ≤ 0, with v[j] = 0 on every free column, and the search treats the free
+// columns alike, stopping at the first it reaches. That needs every free
+// column to have the same price, and it keeps them at 0: path lowers v[j] only
+// for labelled columns, and it labels a free column only to end the path at
+// it, after which it is assigned. Assigned columns stay assigned, so their
+// prices only fall, from 0. rowReduction starts with v = 0, and restart
+// starts again when a fix frees a column with v[j] ≠ 0.
 func (a *dense[T]) solve() {
 	for i := 0; i < a.n; i++ {
 		if a.f[i] < 0 {
@@ -36,11 +46,11 @@ func (a *dense[T]) path(i int) int {
 	// Vector of labelled rows. It has at most n entries, so it fits in p, which
 	// nothing needs after initialize.
 	lr := append(a.p[:0], i)
-	a.uc = resize(a.uc, a.n)
+	a.uc = resize(a.uc, a.cols)
 	uc := a.uc        // uc[j] = true if column j is unlabelled
 	fixed := a.fixRow // fixed[j] ≥ 0 if column j is required; nil if none is
 
-	for j := 0; j < a.n; j++ {
+	for j := 0; j < a.cols; j++ {
 		uc[j] = true
 		a.pi[j] = a.maxT
 	}
@@ -68,7 +78,7 @@ func (a *dense[T]) path(i int) int {
 		}
 
 		found := false
-		for j := 0; j < a.n; j++ {
+		for j := 0; j < a.cols; j++ {
 			if uc[j] && a.pi[j] == 0 {
 				found = true
 				break
@@ -79,7 +89,7 @@ func (a *dense[T]) path(i int) int {
 			// d = min { pi[j] | j in uc }
 			first := true
 			var d T
-			for j := 0; j < a.n; j++ {
+			for j := 0; j < a.cols; j++ {
 				if !uc[j] {
 					continue
 				}
@@ -102,7 +112,7 @@ func (a *dense[T]) path(i int) int {
 			// The columns with pi[j] == 0 are the labelled ones, apart from
 			// the required ones, which are skipped. Every unlabelled column
 			// has pi[j] ≥ d, as d is their minimum, so pi[j] − d ≥ 0.
-			for j := 0; j < a.n; j++ {
+			for j := 0; j < a.cols; j++ {
 				if fixed != nil && fixed[j] >= 0 {
 					continue
 				}
@@ -120,7 +130,7 @@ func (a *dense[T]) path(i int) int {
 
 		// j = first column in { k in uc | pi[k] = 0 }
 		j := -1
-		for k := 0; k < a.n; k++ {
+		for k := 0; k < a.cols; k++ {
 			if uc[k] && a.pi[k] == 0 {
 				j = k
 				break

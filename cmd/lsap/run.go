@@ -75,6 +75,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cli.Fail(stderr, name, err)
 	}
 
+	// lsap.New accepts rectangular matrices, but the CLI's output is for square
+	// problems only, so it still rejects them.
+	for u, row := range costs.Dense {
+		if len(row) != len(costs.Dense) {
+			return cli.Fail(stderr, name, fmt.Errorf(
+				"cost matrix not square: row %d has %d costs; want %d",
+				u, len(row), len(costs.Dense),
+			))
+		}
+	}
+
 	var a *lsap.LSAP[int64]
 	if costs.Dense != nil {
 		a, err = lsap.New(costs.Dense)

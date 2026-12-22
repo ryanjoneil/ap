@@ -153,7 +153,7 @@ func checkPreprocessed[T ap.Integer](t *testing.T, name string, a *sparse[T]) {
 // the dense kernel.
 func TestDensePreprocessingBookExample(t *testing.T) {
 	a := new(dense[int64])
-	if err := a.reset(bookExample); err != nil {
+	if err := a.reset(bookExample, false); err != nil {
 		t.Fatal(err)
 	}
 	if want := []int{1, 2, 0, 3}; !slices.Equal(a.f, want) {
@@ -185,7 +185,7 @@ func TestDensePreprocessingInvariants(t *testing.T) {
 			}
 		}
 		a := new(dense[int8])
-		if err := a.reset(c); err != nil {
+		if err := a.reset(c, false); err != nil {
 			continue // M doesn't fit in int8.
 		}
 		if a.overflow {
@@ -194,7 +194,7 @@ func TestDensePreprocessingInvariants(t *testing.T) {
 		checkDensePreprocessed(t, fmt.Sprintf("trial %d", trial), a)
 
 		b := new(dense[int8])
-		_ = b.reset(c)
+		_ = b.reset(c, false)
 		for i := range n {
 			b.u[i], b.v[i], b.f[i], b.fBar[i] = 0, 0, -1, -1
 		}
@@ -232,5 +232,21 @@ func checkDensePreprocessed[T ap.Integer](t *testing.T, name string, a *dense[T]
 		if i >= 0 && a.f[i] != j {
 			t.Fatalf("%s: column %d has row %d, which has column %d", name, j, i, a.f[i])
 		}
+	}
+}
+
+// TestDenseRectFallback checks that when Augmenting_row_reduction would leave
+// the margin on a rectangular problem, initializeRect falls back to row
+// reduction alone. Here a0 = 42, so b = (127 − 42 − 1)/2 = 42. Row reduction
+// assigns row 0 to column 0. Row 1 takes column 0, setting v[0] = −42 − 0,
+// and row 0, displaced, would set v[0] = −42 − 1 = −43.
+func TestDenseRectFallback(t *testing.T) {
+	a := new(dense[int8])
+	if err := a.reset([][]int8{{-42, 1, 1}, {-42, 0, 1}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if a.overflow || !slices.Equal(a.u, []int8{-42, -42}) || !slices.Equal(a.v, []int8{0, 0, 0}) ||
+		!slices.Equal(a.f, []int{0, -1}) || !slices.Equal(a.fBar, []int{0, -1, -1}) {
+		t.Errorf("overflow %v, u %v, v %v, f %v, fBar %v; want row reduction", a.overflow, a.u, a.v, a.f, a.fBar)
 	}
 }

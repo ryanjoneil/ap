@@ -43,3 +43,21 @@ func Example() {
 	// [0 1 2]
 	// 95
 }
+
+func ExampleLSAP_Match() {
+	// Three rows and one column: one pair is assigned.
+	a, err := lsap.New([][]int64{{3}, {1}, {2}})
+	if err != nil {
+		panic(err)
+	}
+
+	m, err := a.Match()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(m, a.Cost())
+	fmt.Println(a.DualPrices())
+	// Output:
+	// [-1 0 -1] 1
+	// {[0 0 0] [1] 0}
+}

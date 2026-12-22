@@ -115,13 +115,15 @@ func (a *dense[T]) preprocess() bool {
 // augmentingRowReduction is the sparse kernel's augmentingRowReduction
 // (Algorithm 4.13) on a complete matrix, with u implicit. It returns false if
 // a dual price would leave the margin. A 1×1 problem has no second column, and
-// column reduction already assigns its row.
+// column reduction already assigns its row; a rectangular one has at least
+// two columns.
 //
 // As a departure from the source, it stops after 4n row scans, leaving any
-// rows still unassigned to initializePhase2 and the solve. On geometric costs
-// the displacement chains are long: uncapped, at n = 1,000 it makes about 88n
-// row scans and takes longer than the whole solve does without it. The cap of
-// 4n keeps the gain on uniform costs; see bench/RESULTS.md.
+// rows still unassigned to initializePhase2, in a square problem, and the
+// solve. On geometric costs the displacement chains are long: uncapped, at
+// n = 1,000 it makes about 88n row scans and takes longer than the whole solve
+// does without it. The cap of 4n keeps the gain on uniform costs; see
+// bench/RESULTS.md.
 func (a *dense[T]) augmentingRowReduction() bool {
 	n, v := a.n, a.v
 	free := a.p[:0] // Rows unassigned when it starts
@@ -175,6 +177,96 @@ func (a *dense[T]) augmentingRowReduction() bool {
 		}
 	}
 	return true
+}
+
+// initializeRect is initialize for a rectangular problem, with fewer rows than
+// columns. It runs rowReduction, then one pass of Augmenting_row_reduction
+// (book §4.4.4, Algorithm 4.13), and sets u from the result as preprocess
+// does. If a dual price would leave the margin, it starts again from
+// rowReduction alone. It expects u and v to be 0, and f and fBar to be −1.
+//
+// As a departure from the source, which runs Augmenting_row_reduction after
+// column reduction and Reduction_transfer on a square matrix, it runs here
+// after row reduction on a rectangular one. It still keeps every free column
+// at price 0, as path needs (see solve): it lowers v[j] only for the column j
+// it assigns, and assigned columns stay assigned. One pass solves the rectangular benchmarks 7–41%
+// faster than rowReduction alone; see bench/RESULTS.md.
+func (a *dense[T]) initializeRect() {
+	if a.rowReduction(); a.overflow {
+		return
+	}
+	if a.augmentingRowReduction() && a.setRowPrices() {
+		return
+	}
+	for i := range a.n {
+		a.u[i], a.f[i] = 0, -1
+	}
+	for j := range a.cols {
+		a.v[j], a.fBar[j] = 0, -1
+	}
+	a.rowReduction()
+}
+
+// setRowPrices sets u[i] = a[i][f[i]] − v[f[i]] for each assigned row, and the
+// smallest reduced cost in the row for each unassigned one, as the end of
+// preprocess does. It returns false if one is outside the margin.
+func (a *dense[T]) setRowPrices() bool {
+	v := a.v
+	for i, row := range a.a {
+		var ui T
+		if j := a.f[i]; j >= 0 {
+			ui = row[j] - v[j]
+		} else {
+			ui = row[0] - v[0]
+			for j := 1; j < len(row); j++ {
+				ui = min(ui, row[j]-v[j])
+			}
+		}
+		if !a.inMargin(ui) {
+			return false
+		}
+		a.u[i] = ui
+	}
+	return true
+}
+
+// rowReduction starts a rectangular problem, with fewer rows than columns. It
+// sets each row's dual price u[i] to its smallest cost, and assigns the row to
+// the lowest free column where that cost lies, if any. It expects v to be 0,
+// so the prices are feasible, every column price is 0, and every free column
+// has price 0, as path needs (see solve). It skips required rows and columns,
+// which restart has already assigned. It sets overflow, and stops, if some
+// u[i] is outside the margin.
+//
+// Column reduction, which starts a square problem (see preprocess and
+// initializePhase1), would set a free column's price to its column minimum,
+// so a rectangular problem starts from the row reduction of Basic_preprocessing
+// (book §4.1.2, Algorithm 4.1) instead.
+func (a *dense[T]) rowReduction() {
+	fixRow := a.fixRow // nil if no column is required
+	for i, row := range a.a {
+		if a.fixCol != nil && a.fixCol[i] >= 0 {
+			continue
+		}
+		first := true
+		var ui T
+		for j, cij := range row {
+			if (first || cij < ui) && (fixRow == nil || fixRow[j] < 0) {
+				first, ui = false, cij
+			}
+		}
+		if !a.inMargin(ui) {
+			a.overflow = true
+			return
+		}
+		a.u[i] = ui
+		for j, cij := range row {
+			if cij == ui && a.fBar[j] < 0 && (fixRow == nil || fixRow[j] < 0) {
+				a.f[i], a.fBar[j] = j, i
+				break
+			}
+		}
+	}
 }
 
 // threeEdgePreprocessing finds a partial assignment and feasible dual prices

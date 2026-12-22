@@ -101,7 +101,7 @@ func TestDeterministicWithTies(t *testing.T) {
 
 func TestNewErrors(t *testing.T) {
 	for name, c := range map[string][][]int64{
-		"empty": {}, "ragged": {{1, 2}, {3}}, "not square": {{1, 2}},
+		"empty": {}, "no columns": {{}}, "ragged": {{1, 2}, {3}},
 	} {
 		if _, err := lsap.New(c); err == nil {
 			t.Errorf("%s: want error", name)

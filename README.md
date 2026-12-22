@@ -491,6 +491,24 @@ fmt.Println(p, a.Cost()) // [1 2 0] 49
 `Assign` returns `ap.ErrOverflow` if solving would overflow the cost type. Use
 a wider type, such as `int64`, or smaller costs.
 
+`New` also accepts a rectangular n×m matrix. The solver then assigns every row
+or every column, whichever is fewer, and `Match` returns the column of each
+row, or −1 if the row is unassigned. `Assign` is for square problems only, and
+returns `ap.ErrInfeasible` for any other.
+
+```go
+a, err := lsap.New([][]int64{{3}, {1}, {2}})
+if err != nil {
+    log.Fatal(err)
+}
+
+m, err := a.Match()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(m, a.Cost()) // [-1 0 -1] 1
+```
+
 Both variants report dual prices and reduced costs, and both are incremental:
 `Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
 next `Assign` re-solves from the previous solution rather than starting over.
@@ -707,6 +725,10 @@ Burkard–Karisch–Rendl, Goldberg–Kennedy, Machol–Wien and Nugent–Vollma
 papers are the sources of instances used by the benchmarks.
 
 ```text
+J. Bijsterbosch and A.T. Volgenant.
+"Solving the rectangular assignment problem and applications."
+Annals of Operations Research 181 (2010): 443-462.
+
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
 "Assignment Problems - Revised Reprint."
 Society for Industrial and Applied Mathematics (2012).
@@ -720,6 +742,11 @@ Giorgio Carpaneto, Silvano Martello, and Paolo Toth.
 In B. Simeone, P. Toth, G. Gallo, F. Maffioli, and S. Pallottino,
 editors, "Fortran Codes for Network Optimization."
 Annals of Operations Research 13 (1988): 193-223. Baltzer, Basel.
+
+David F. Crouse.
+"On implementing 2D rectangular assignment algorithms."
+IEEE Transactions on Aerospace and Electronic Systems 52(4) (2016): 1679-1696.
+doi:10.1109/TAES.2016.140952.
 
 A.M. Frieze, J. Yadegar, S. El-Horbaty, and D. Parkinson.
 "Algorithms for assignment problems on an array processor."

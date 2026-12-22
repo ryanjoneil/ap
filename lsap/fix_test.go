@@ -19,10 +19,12 @@ func fixMask(mask [][]bool, u, v int, value bool) {
 		mask[u][v] = false
 		return
 	}
-	for k := range mask {
+	for k := range mask[u] {
 		if k != v {
 			mask[u][k] = false
 		}
+	}
+	for k := range mask {
 		if k != u {
 			mask[k][v] = false
 		}
