@@ -25,6 +25,10 @@ Added:
   s/2, and 1.2 to 1.4 times at k = s − 1 on 1,000×2,000, but up to 1.8 times
   slower at k = s − 1 on 1,000×1,000. Sparse 1,000×2,000 is 90 to 1,000 times
   faster than padding.
+* #100: The `lsap` command accepts rectangular cost matrices and sparse
+  `{"nu", "nv", "edges"}` input, and has a flag `-k` for the number of pairs.
+  Answers that aren't a full square assignment have a `"matching"` in place
+  of a `"permutation"`, and `-dual` adds `"w"` when it isn't 0.
 
 ## v0.9.0
 
