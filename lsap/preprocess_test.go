@@ -153,7 +153,7 @@ func checkPreprocessed[T ap.Integer](t *testing.T, name string, a *sparse[T]) {
 // the dense kernel.
 func TestDensePreprocessingBookExample(t *testing.T) {
 	a := new(dense[int64])
-	if err := a.reset(bookExample, false); err != nil {
+	if err := a.reset(bookExample, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if want := []int{1, 2, 0, 3}; !slices.Equal(a.f, want) {
@@ -185,7 +185,7 @@ func TestDensePreprocessingInvariants(t *testing.T) {
 			}
 		}
 		a := new(dense[int8])
-		if err := a.reset(c, false); err != nil {
+		if err := a.reset(c, false, 0); err != nil {
 			continue // M doesn't fit in int8.
 		}
 		if a.overflow {
@@ -194,7 +194,7 @@ func TestDensePreprocessingInvariants(t *testing.T) {
 		checkDensePreprocessed(t, fmt.Sprintf("trial %d", trial), a)
 
 		b := new(dense[int8])
-		_ = b.reset(c, false)
+		_ = b.reset(c, false, 0)
 		for i := range n {
 			b.u[i], b.v[i], b.f[i], b.fBar[i] = 0, 0, -1, -1
 		}
@@ -242,7 +242,7 @@ func checkDensePreprocessed[T ap.Integer](t *testing.T, name string, a *dense[T]
 // and row 0, displaced, would set v[0] = −42 − 1 = −43.
 func TestDenseRectFallback(t *testing.T) {
 	a := new(dense[int8])
-	if err := a.reset([][]int8{{-42, 1, 1}, {-42, 0, 1}}, false); err != nil {
+	if err := a.reset([][]int8{{-42, 1, 1}, {-42, 0, 1}}, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if a.overflow || !slices.Equal(a.u, []int8{-42, -42}) || !slices.Equal(a.v, []int8{0, 0, 0}) ||

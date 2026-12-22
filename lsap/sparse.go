@@ -1068,6 +1068,17 @@ func (a *sparse[T]) restart() {
 	a.rowReduction()
 }
 
+// original returns the edges, removed ones included, in kernel orientation.
+func (a *sparse[T]) original() problem[T] {
+	edges := make([]ap.Edge[T], 0, len(a.c))
+	for i := range a.n {
+		for e := a.g.Start[i]; e < a.g.Start[i+1]; e++ {
+			edges = append(edges, ap.Edge[T]{U: i, V: a.g.Adj[e], Cost: a.c[e]})
+		}
+	}
+	return problem[T]{rows: a.n, cols: a.cols, edges: edges}
+}
+
 // copy shares the graph and costs, which are never modified, and clones the
 // removals, the requirements and the primal and dual solution. Scratch space
 // is allocated by the copy's first call to assign, which labels the required

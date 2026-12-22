@@ -7,12 +7,13 @@ import (
 
 	"github.com/ryanjoneil/ap"
 	"github.com/ryanjoneil/ap/internal/graph"
+	"github.com/ryanjoneil/ap/internal/intmath"
 )
 
 // LSAP is a linear sum assignment problem solver. Create one with [New] for a
 // complete cost matrix, or with [NewSparse] or [NewSparseRect] for a sparse
 // edge list. A problem may be rectangular, n×m: then the solver assigns
-// min(n, m) pairs, and Match reports them.
+// min(n, m) pairs, and Match reports them. SetCardinality asks for fewer.
 //
 // One can fix edges, forbidding or requiring them with Fix, before or after
 // solving with Assign or Match. After a solve, the next one re-optimizes
@@ -49,6 +50,18 @@ type kernel[T ap.Integer] interface {
 	reducedCost(i, j int) (T, bool)
 	fix(i, j int, value bool)
 	copy() kernel[T]
+	// original returns the caller's problem in kernel orientation, without
+	// fixes. It may share memory with the kernel, so the caller must not
+	// modify it.
+	original() problem[T]
+}
+
+// problem is a kernel's costs, as dense, a rows×cols matrix, or as edges, a
+// sparse edge list. Exactly one of dense and edges is set.
+type problem[T ap.Integer] struct {
+	rows, cols int
+	dense      [][]T
+	edges      []ap.Edge[T]
 }
 
 // New returns a solver for the n×m cost matrix costs, where costs[u][v] is
@@ -111,7 +124,7 @@ func (a *LSAP[T]) Reset(costs [][]T) error {
 	if !ok {
 		d = new(dense[T])
 	}
-	if err := d.reset(costs, transposed); err != nil {
+	if err := d.reset(costs, transposed, 0); err != nil {
 		return err
 	}
 	*a = LSAP[T]{k: d, nU: nU, nV: nV, card: min(nU, nV), transposed: transposed}
@@ -201,6 +214,74 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 	return &LSAP[T]{k: s, nU: nU, nV: nV, card: rows, transposed: transposed}, nil
 }
 
+// SetCardinality asks for exactly k pairs. The default, and k < 1, mean
+// min(nU, nV). Like Reset, it drops fixes and the current solution, since a
+// change of k can change which side the kernel assigns fully.
+//
+// SetCardinality returns an error, and leaves the solver as it was, if
+// k > min(nU, nV), or if k < min(nU, nV) and minC − 1 is the smallest value
+// of T, where minC is the smallest cost: for k < min(nU, nV) the solver gives
+// its dummy elements the cost δ = min(0, minC − 1). It also returns an error
+// for k < min(nU, nV) on a solver created with [NewSparse] or
+// [NewSparseRect], which doesn't support it yet.
+//
+// For k < min(nU, nV), Match returns [ap.ErrInfeasible] if more than k edges
+// are required, or if the allowed edges admit no k pairs. DualPrices then has
+// a nonzero W in general.
+func (a *LSAP[T]) SetCardinality(k int) error {
+	s := min(a.nU, a.nV)
+	if k < 1 {
+		k = s
+	}
+	if k > s {
+		return fmt.Errorf("lsap: cardinality %d is larger than min(%d, %d)", k, a.nU, a.nV)
+	}
+
+	// The kernel's rows are the side that is fully assigned: the smaller side
+	// for k = s, and the larger for k < s, as the pool then takes L − k of
+	// its elements (see dense). p is in the current kernel's orientation, so
+	// the new kernel transposes it if the orientation changes.
+	transposed := a.nU > a.nV
+	if k < s {
+		transposed = a.nU < a.nV
+	}
+	flip := transposed != a.transposed
+	p := a.k.original()
+
+	var next kernel[T]
+	if p.dense == nil {
+		if k < s {
+			return errors.New("lsap: cardinality not supported")
+		}
+		sp, err := newSparse(p.rows, p.cols, p.edges)
+		if err != nil {
+			return err
+		}
+		next = sp
+	} else {
+		capacity := 0
+		if k < s {
+			minC := p.dense[0][0]
+			for _, row := range p.dense {
+				for _, cij := range row {
+					minC = min(minC, cij)
+				}
+			}
+			if minC-1 == intmath.MinOf[T]() {
+				return fmt.Errorf("lsap: cost %d is too small for %T with cardinality %d", minC, minC, k)
+			}
+			capacity = max(a.nU, a.nV) - k
+		}
+		d := new(dense[T])
+		if err := d.reset(p.dense, flip, capacity); err != nil {
+			return err
+		}
+		next = d
+	}
+	a.k, a.card, a.transposed = next, k, transposed
+	return nil
+}
+
 // Assign returns an optimal assignment that contains every required edge. It
 // is for square problems that assign every row: for any other problem it
 // returns [ap.ErrInfeasible] without solving, and the caller uses [LSAP.Match].
@@ -236,7 +317,9 @@ func (a *LSAP[T]) Match() ([]int, error) {
 		m[u] = -1
 	}
 	for v, u := range f {
-		m[u] = v
+		if u >= 0 {
+			m[u] = v
+		}
 	}
 	return m, nil
 }
@@ -252,11 +335,16 @@ func (a *LSAP[T]) Cost() T {
 // constraints of the U and V sets, which satisfy complementary slackness with
 // the assignment returned by Assign or Match. In a rectangular problem the
 // larger side's constraints are inequalities (≤ 1), so its prices are at most
-// 0, and 0 on every unassigned element. They are meaningful only after a
-// successful solve, and undefined before any solve or after a solve that
-// returns an error. Edges that share a row or column with a required edge may
-// have negative reduced cost, so the prices are dual feasible on the remaining
-// edges only; ReducedCost reports those edges as unavailable.
+// 0, and 0 on every unassigned element. With k < min(nU, nV) pairs (see
+// SetCardinality), both sides' are, and W is the price of the constraint that
+// there be k pairs, so that every edge has reduced cost c − U − V − W, and
+// ∑U + ∑V + k·W is the cost; the sign rules there need not hold on a
+// required edge's row and column, whose prices only make its reduced cost 0.
+// The prices are meaningful only after a successful solve, and undefined
+// before any solve or after a solve that returns an error. Edges that share a
+// row or column with a required edge may have negative reduced cost, so the
+// prices are dual feasible on the remaining edges only; ReducedCost reports
+// those edges as unavailable.
 func (a *LSAP[T]) DualPrices() ap.DualPrices[T] {
 	u, v, w := a.k.dualPrices()
 	if a.transposed {

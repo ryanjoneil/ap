@@ -191,8 +191,13 @@ func (a *dense[T]) augmentingRowReduction() bool {
 // at price 0, as path needs (see solve): it lowers v[j] only for the column j
 // it assigns, and assigned columns stay assigned. One pass solves the rectangular benchmarks 7–41%
 // faster than rowReduction alone; see bench/RESULTS.md.
+//
+// A problem with a pool starts from rowReduction alone. Augmenting_row_reduction
+// knows nothing of the pool's capacity: it would assign rows to it through
+// fBar, which the pool doesn't keep, and lower its price while it has spare
+// capacity, which would break the free price that path needs.
 func (a *dense[T]) initializeRect() {
-	if a.rowReduction(); a.overflow {
+	if a.rowReduction(); a.overflow || a.pool >= 0 {
 		return
 	}
 	if a.augmentingRowReduction() && a.setRowPrices() {
@@ -242,6 +247,10 @@ func (a *dense[T]) setRowPrices() bool {
 // initializePhase1), would set a free column's price to its column minimum,
 // so a rectangular problem starts from the row reduction of Basic_preprocessing
 // (book §4.1.2, Algorithm 4.1) instead.
+//
+// With a pool, every row's smallest cost is δ, on its pool edge, since δ is
+// below every real cost. So rowReduction sets each u[i] = δ, and assigns rows
+// to the pool, in order, until it is full; the rest stay unassigned.
 func (a *dense[T]) rowReduction() {
 	fixRow := a.fixRow // nil if no column is required
 	for i, row := range a.a {
@@ -261,7 +270,18 @@ func (a *dense[T]) rowReduction() {
 		}
 		a.u[i] = ui
 		for j, cij := range row {
-			if cij == ui && a.fBar[j] < 0 && (fixRow == nil || fixRow[j] < 0) {
+			if cij != ui || (fixRow != nil && fixRow[j] >= 0) {
+				continue
+			}
+			if j == a.pool {
+				if a.poolFree > 0 {
+					a.f[i] = j
+					a.poolFree--
+					break
+				}
+				continue
+			}
+			if a.fBar[j] < 0 {
 				a.f[i], a.fBar[j] = j, i
 				break
 			}

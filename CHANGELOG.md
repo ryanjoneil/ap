@@ -16,6 +16,10 @@ Added:
   `lsap.NewSparseRect(nU, nV, edges)`. An element of the larger side may have
   no edges. Solving 1,000×2,000 natively is about 260 times faster than
   padding it to square.
+* #98: `LSAP.SetCardinality(k)` asks the dense `lsap` solver for exactly k
+  pairs, for any k up to min(n, m), at least cost. `DualPrices` then sets `W`,
+  the price of the cardinality constraint. `SetCardinality` drops fixes, like
+  `Reset`.
 
 ## v0.9.0
 

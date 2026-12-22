@@ -15,6 +15,12 @@ package lsap
 // it, after which it is assigned. Assigned columns stay assigned, so their
 // prices only fall, from 0. rowReduction starts with v = 0, and restart
 // starts again when a fix frees a column with v[j] ≠ 0.
+//
+// With a pool (see dense), the pool is a free column while it has spare
+// capacity, and path ends on reaching it, so its price stays 0. Once it is
+// full, it is an assigned column, whose price can fall. Rows leave it only by
+// augmenting through it, which keeps it full, or by require, which restarts
+// if its price is no longer 0.
 func (a *dense[T]) solve() {
 	for i := 0; i < a.n; i++ {
 		if a.f[i] < 0 {
@@ -42,10 +48,19 @@ func (a *dense[T]) solve() {
 // required row, whose only way in is its required column (see dense). The
 // dual update skips required columns, so it leaves their v[j] and pi[j]
 // alone.
+//
+// As a departure from the source, the last column may be the pool (see
+// dense). If it has spare capacity, path returns it as it would a free
+// column. Otherwise labelling it labels every row in the pool, each at reduced
+// cost 0 on its pool edge, so several rows can join lr at once. path scans
+// every row in lr before the next dual update, so it tracks the next one to
+// scan. Without a pool, one row joins at a time, and the order is the
+// source's.
 func (a *dense[T]) path(i int) int {
 	// Vector of labelled rows. It has at most n entries, so it fits in p, which
 	// nothing needs after initialize.
 	lr := append(a.p[:0], i)
+	next := 0 // lr[next:] are labelled rows not yet scanned
 	a.uc = resize(a.uc, a.cols)
 	uc := a.uc        // uc[j] = true if column j is unlabelled
 	fixed := a.fixRow // fixed[j] ≥ 0 if column j is required; nil if none is
@@ -61,19 +76,21 @@ func (a *dense[T]) path(i int) int {
 	}
 
 	for {
-		r := lr[len(lr)-1]
+		for ; next < len(lr); next++ {
+			r := lr[next]
 
-		// Locals: otherwise the loop reloads each through a, and its speed
-		// is layout-sensitive.
-		ar, ur, v, pi, c := a.a[r], a.u[r], a.v, a.pi, a.c
-		for j := range uc {
-			if !uc[j] {
-				continue
-			}
-			val := ar[j] - ur - v[j]
-			if val < pi[j] {
-				pi[j] = val
-				c[j] = r
+			// Locals: otherwise the loop reloads each through a, and its
+			// speed is layout-sensitive.
+			ar, ur, v, pi, c := a.a[r], a.u[r], a.v, a.pi, a.c
+			for j := range uc {
+				if !uc[j] {
+					continue
+				}
+				val := ar[j] - ur - v[j]
+				if val < pi[j] {
+					pi[j] = val
+					c[j] = r
+				}
 			}
 		}
 
@@ -137,12 +154,22 @@ func (a *dense[T]) path(i int) int {
 			}
 		}
 
-		if j >= 0 && a.fBar[j] >= 0 {
+		switch {
+		case j < 0:
+		case j == a.pool:
+			if a.poolFree > 0 {
+				return j
+			}
+			uc[j] = false
+			for h, fh := range a.f {
+				if fh == j {
+					lr = append(lr, h)
+				}
+			}
+		case a.fBar[j] >= 0:
 			lr = append(lr, a.fBar[j])
 			uc[j] = false
-		}
-
-		if j >= 0 && a.fBar[j] < 0 {
+		default:
 			return j
 		}
 	}
@@ -150,10 +177,21 @@ func (a *dense[T]) path(i int) int {
 
 // increase augments the assignment along the path from row i to column j
 // found by path (the repeat loop of book Algorithm 4.5).
+//
+// As a departure from the source, the path may pass through the pool, or end
+// there (see path). The pool keeps no fBar entry: the rows in it are those
+// with f[l] = pool, and a row leaves it when f[l] changes. A path that ends at
+// the pool takes one unit of its spare capacity, and one that passes through
+// it moves one row in and one out.
 func (a *dense[T]) increase(i, j int) {
+	if j == a.pool {
+		a.poolFree--
+	}
 	for {
 		l := a.c[j]
-		a.fBar[j] = l
+		if j != a.pool {
+			a.fBar[j] = l
+		}
 		k := a.f[l]
 		a.f[l] = j
 		j = k

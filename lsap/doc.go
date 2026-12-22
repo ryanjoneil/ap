@@ -13,7 +13,9 @@
 // n ≠ m (book §5.4.4): they assign every element of the smaller side, so that
 // the constraints of the larger side become ∑ x ≤ 1. Their dual prices are
 // then at most 0, and 0 on every unassigned element. Assign is for square
-// problems; Match reports the pairs of any problem.
+// problems; Match reports the pairs of any problem. The dense solver also
+// solves the k-cardinality problem (book §5.4.2), which asks for exactly
+// k < min(n, m) pairs: see [LSAP.SetCardinality].
 //
 // There are two solvers. [New] builds a dense solver from a complete n×m cost
 // matrix, and [NewSparse] and [NewSparseRect] build a sparse solver from a

@@ -44,8 +44,41 @@ func allowed(mask [][]bool, u, v int) bool {
 // slackness and the sign rules, and their objective equals Cost.
 func checkMatch(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, k int) {
 	t.Helper()
+	checkMatchReq(t, name, a, c, mask, k, nil)
+}
 
-	best, feasible := bruteforce.MinSumK(c, mask, k)
+// checkMatchReq is checkMatch for a solver on which the edges req are
+// required, and mask allows no other edge in their rows and columns. The
+// answer is then req plus the best k − len(req) pairs among the other rows and
+// columns, since with k < min(n, m) a required edge's row need not be matched
+// otherwise. The sign rules don't apply to the rows and columns of req: their
+// prices only make the required edges' reduced costs 0 (see DualPrices).
+func checkMatchReq(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, k int, req [][2]int) {
+	t.Helper()
+
+	nU, nV := len(c), len(c[0])
+	reqU, reqV := make([]bool, nU), make([]bool, nV)
+	var best int64
+	feasible := len(req) <= k
+	if feasible {
+		rest := fullRectMask(nU, nV)
+		if mask != nil {
+			rest = cloneMask(mask)
+		}
+		for _, e := range req {
+			reqU[e[0]], reqV[e[1]] = true, true
+			best += c[e[0]][e[1]]
+		}
+		for u := range nU {
+			for v := range nV {
+				if reqU[u] || reqV[v] {
+					rest[u][v] = false
+				}
+			}
+		}
+		rb, ok := bruteforce.MinSumK(c, rest, k-len(req))
+		best, feasible = best+rb, ok
+	}
 	m, err := a.Match()
 	if !feasible {
 		if !errors.Is(err, ap.ErrInfeasible) {
@@ -57,7 +90,6 @@ func checkMatch(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mas
 		t.Fatalf("%s: %v mask %v: Match: %v", name, c, mask, err)
 	}
 
-	nU, nV := len(c), len(c[0])
 	if len(m) != nU {
 		t.Fatalf("%s: %v mask %v: match %v has length %d; want %d", name, c, mask, m, len(m), nU)
 	}
@@ -74,6 +106,11 @@ func checkMatch(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mas
 		matchedV[v] = true
 		pairs++
 		sum += c[u][v]
+	}
+	for _, e := range req {
+		if m[e[0]] != e[1] {
+			t.Fatalf("%s: %v mask %v: match %v lacks required edge %v", name, c, mask, m, e)
+		}
 	}
 	if pairs != k || sum != best || a.Cost() != best {
 		t.Fatalf("%s: %v mask %v: match %v has %d pairs costing %d, Cost() = %d; want %d pairs costing %d",
@@ -106,13 +143,13 @@ func checkMatch(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mas
 
 	obj := int64(k) * d.W
 	for u, x := range d.U {
-		if (k < nU && x > 0) || (m[u] < 0 && x != 0) {
+		if (k < nU && x > 0 && !reqU[u]) || (m[u] < 0 && x != 0) {
 			t.Fatalf("%s: %v: match %v, U[%d] = %d", name, c, m, u, x)
 		}
 		obj += x
 	}
 	for v, x := range d.V {
-		if (k < nV && x > 0) || (!matchedV[v] && x != 0) {
+		if (k < nV && x > 0 && !reqV[v]) || (!matchedV[v] && x != 0) {
 			t.Fatalf("%s: %v: match %v, V[%d] = %d", name, c, m, v, x)
 		}
 		obj += x
@@ -186,11 +223,13 @@ func TestRectDense(t *testing.T) {
 	}
 }
 
-// randomFixes makes up to count random Fix calls on a, each forbidding or
-// requiring an edge that mask still allows, and checks a after each.
-func randomFixes(t *testing.T, rng *rand.Rand, name string, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, count int) {
+// randomFixes makes up to count random Fix calls on a, which solves for k
+// pairs and has no required edges yet, each forbidding or requiring an edge
+// that mask still allows, and checks a after each. Forbidding a required edge
+// is a conflict, after which a must be infeasible, and it stops there.
+func randomFixes(t *testing.T, rng *rand.Rand, name string, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, k, count int) {
 	t.Helper()
-	k := min(len(c), len(c[0]))
+	var req [][2]int
 	for range count {
 		var live [][2]int
 		for u, row := range mask {
@@ -207,7 +246,16 @@ func randomFixes(t *testing.T, rng *rand.Rand, name string, a *lsap.LSAP[int64],
 		value := rng.IntN(2) == 0
 		a.Fix(e[0], e[1], value)
 		fixMask(mask, e[0], e[1], value)
-		checkMatch(t, name, a, c, mask, k)
+		switch i := slices.Index(req, e); {
+		case i >= 0 && !value:
+			if m, err := a.Match(); !errors.Is(err, ap.ErrInfeasible) {
+				t.Fatalf("%s: %v: forbade required edge %v: got %v, %v; want ErrInfeasible", name, c, e, m, err)
+			}
+			return
+		case i < 0 && value:
+			req = append(req, e)
+		}
+		checkMatchReq(t, name, a, c, mask, k, req)
 	}
 }
 
@@ -222,13 +270,13 @@ func TestRectDenseFix(t *testing.T) {
 		cost, duals := a.Cost(), a.DualPrices()
 
 		b := a.Copy()
-		randomFixes(t, rng, "copy", b, c, cloneMask(mask), 5)
+		randomFixes(t, rng, "copy", b, c, cloneMask(mask), k, 5)
 		if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
 			(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
 			t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
 		}
 
-		randomFixes(t, rng, "original", a, c, mask, 5)
+		randomFixes(t, rng, "original", a, c, mask, k, 5)
 	}
 }
 
@@ -475,13 +523,13 @@ func TestRectSparseFix(t *testing.T) {
 		cost, duals := a.Cost(), a.DualPrices()
 
 		b := a.Copy()
-		randomFixes(t, rng, "copy", b, c, cloneMask(mask), 5)
+		randomFixes(t, rng, "copy", b, c, cloneMask(mask), k, 5)
 		if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
 			(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
 			t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
 		}
 
-		randomFixes(t, rng, "original", a, c, mask, 5)
+		randomFixes(t, rng, "original", a, c, mask, k, 5)
 	}
 }
 
@@ -645,5 +693,283 @@ func TestRectSparseSquare(t *testing.T) {
 			t.Fatalf("%v: %v, %v", c, errA, errB)
 		}
 		checkSameMatch(t, a, b, n, n)
+	}
+}
+
+func TestCardinalityExactlyK(t *testing.T) {
+	for _, c := range [][][]int64{{{-1, -1}, {-1, -1}}, {{0, 0}, {0, 0}}, {{5, 5}, {5, 5}}} {
+		a, err := lsap.New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetCardinality(1); err != nil {
+			t.Fatal(err)
+		}
+		checkMatch(t, "k = 1", a, c, nil, 1)
+	}
+}
+
+// setCardinality calls SetCardinality(k) on a, then forbids the edges that
+// mask forbids, since SetCardinality drops fixes.
+func setCardinality(t *testing.T, rng *rand.Rand, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, k int) {
+	t.Helper()
+	if err := a.SetCardinality(k); err != nil {
+		t.Fatalf("%v: SetCardinality(%d): %v", c, k, err)
+	}
+	for _, e := range forbidden(rng, mask) {
+		a.Fix(e[0], e[1], false)
+	}
+}
+
+func TestCardinalityDense(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 1))
+	for range 2000 {
+		c, mask := randomRect(rng)
+		a, err := lsap.New(c)
+		if err != nil {
+			t.Fatalf("%v: New: %v", c, err)
+		}
+		s := min(len(c), len(c[0]))
+		for _, i := range rng.Perm(s) {
+			setCardinality(t, rng, a, c, mask, i+1)
+			checkMatch(t, "k", a, c, mask, i+1)
+		}
+	}
+}
+
+func TestCardinalityDenseFix(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 2))
+	for range 2000 {
+		c, mask := randomRect(rng)
+		s := min(len(c), len(c[0]))
+		if s < 2 {
+			continue
+		}
+		k := 1 + rng.IntN(s-1)
+		a, err := lsap.New(c)
+		if err != nil {
+			t.Fatalf("%v: New: %v", c, err)
+		}
+		setCardinality(t, rng, a, c, mask, k)
+		checkMatch(t, "solve", a, c, mask, k)
+		m, err := a.Match()
+		cost, duals := a.Cost(), a.DualPrices()
+
+		b := a.Copy()
+		randomFixes(t, rng, "copy", b, c, cloneMask(mask), k, 5)
+		if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
+			(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
+			t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
+		}
+
+		randomFixes(t, rng, "original", a, c, mask, k, 5)
+	}
+}
+
+func TestCardinalityRequired(t *testing.T) {
+	c := [][]int64{{1, 9, 9}, {9, 9, 9}, {9, 9, 2}}
+	req := [][2]int{{1, 0}, {0, 1}}
+	for _, k := range []int{1, 2} {
+		a, err := lsap.New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetCardinality(k); err != nil {
+			t.Fatal(err)
+		}
+		mask := fullRectMask(3, 3)
+		for _, e := range req {
+			a.Fix(e[0], e[1], true)
+			fixMask(mask, e[0], e[1], true)
+		}
+		m, err := a.Match()
+		if k == 1 {
+			if !errors.Is(err, ap.ErrInfeasible) {
+				t.Errorf("k = 1: got %v, %v; want ErrInfeasible", m, err)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(m, []int{1, 0, -1}) || a.Cost() != 18 {
+			t.Errorf("k = 2: got %v, %v, cost %d; want [1 0 -1], cost 18", m, err, a.Cost())
+		}
+		checkMatchReq(t, "k = 2", a, c, mask, k, req)
+	}
+}
+
+func TestCardinalityDefault(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 3))
+	for range 200 {
+		n := 2 + rng.IntN(5)
+		c := make([][]int64, n)
+		for i := range c {
+			c[i] = make([]int64, n)
+			for j := range c[i] {
+				c[i][j] = rng.Int64N(19) - 9
+			}
+		}
+		want, err := lsap.New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := want.Assign()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := lsap.New(c)
+		for _, k := range []int{0, n, 1 + rng.IntN(n-1), 0, n} {
+			if err := a.SetCardinality(k); err != nil {
+				t.Fatalf("%v: SetCardinality(%d): %v", c, k, err)
+			}
+			got, err := a.Assign()
+			if k > 0 && k < n {
+				if !errors.Is(err, ap.ErrInfeasible) {
+					t.Fatalf("%v: k = %d: Assign %v, %v; want ErrInfeasible", c, k, got, err)
+				}
+				continue
+			}
+			if err != nil || !slices.Equal(got, p) || a.Cost() != want.Cost() ||
+				!reflect.DeepEqual(a.DualPrices(), want.DualPrices()) {
+				t.Fatalf("%v: k = %d: Assign %v, %v, cost %d, %v; want %v, cost %d, %v",
+					c, k, got, err, a.Cost(), a.DualPrices(), p, want.Cost(), want.DualPrices())
+			}
+		}
+	}
+}
+
+func TestCardinalityErrors(t *testing.T) {
+	c := [][]int64{{5, 1, 7, 3, 9}, {2, 8, 4, 6, 0}}
+	a, err := lsap.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetCardinality(1); err != nil {
+		t.Fatal(err)
+	}
+	m, err := a.Match()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetCardinality(3); err == nil || err.Error() != "lsap: cardinality 3 is larger than min(2, 5)" {
+		t.Errorf("k = 3 on 2×5: got %v", err)
+	}
+	if m2, err := a.Match(); err != nil || !slices.Equal(m, m2) {
+		t.Errorf("after the error: %v, %v; want %v", m2, err, m)
+	}
+	checkMatch(t, "after the error", a, c, nil, 1)
+
+	b, err := lsap.New([][]int8{{-127, -127}, {-127, -127}}) // M = −126
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetCardinality(1); err == nil || err.Error() != "lsap: cost -127 is too small for int8 with cardinality 1" {
+		t.Errorf("int8 −127s with k = 1: got %v", err)
+	}
+	// The cost, −254, overflows int8, so the solver still reports that.
+	if m, err := b.Match(); !errors.Is(err, ap.ErrOverflow) {
+		t.Errorf("int8 −127s after the error: %v, %v; want ErrOverflow", m, err)
+	}
+}
+
+func TestCardinalityDropsFixes(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 4))
+	for range 500 {
+		c, mask := randomRect(rng)
+		k := 1 + rng.IntN(min(len(c), len(c[0])))
+		a := newMasked(t, rng, c, mask)
+		checkMatch(t, "masked", a, c, mask, min(len(c), len(c[0])))
+
+		b := a.Copy()
+		// After the copy, forbid one more edge in each, which the other must
+		// not see, nor forget its own removals.
+		u, v := rng.IntN(len(c)), rng.IntN(len(c[0]))
+		a.Fix(u, v, false)
+		mask[u][v] = false
+		b.Fix(rng.IntN(len(c)), rng.IntN(len(c[0])), false)
+		if err := b.SetCardinality(k); err != nil {
+			t.Fatal(err)
+		}
+		checkMatch(t, "copy", b, c, nil, k)
+		checkMatch(t, "original", a, c, mask, min(len(c), len(c[0])))
+		if err := a.SetCardinality(k); err != nil {
+			t.Fatal(err)
+		}
+		checkMatch(t, "original", a, c, nil, k)
+	}
+}
+
+// TestCardinalityOverflowInt8 is TestRectOverflowInt8 with a random k: a
+// narrow T never gives a wrong answer.
+func TestCardinalityOverflowInt8(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 5))
+	var rejected, overflowed, solved int
+	for range 2000 {
+		n, m := 1+rng.IntN(4), 1+rng.IntN(4)
+		k := 1 + rng.IntN(min(n, m))
+		w := 1 + rng.Int64N(128) // Costs in [−w, w − 1] ⊆ int8.
+		c64 := make([][]int64, n)
+		c := make([][]int8, n)
+		for i := range c {
+			c64[i], c[i] = make([]int64, m), make([]int8, m)
+			for j := range c[i] {
+				c64[i][j] = rng.Int64N(2*w) - w
+				c[i][j] = int8(c64[i][j])
+			}
+		}
+		a, err := lsap.New(c)
+		if err == nil {
+			err = a.SetCardinality(k)
+		}
+		if err != nil {
+			rejected++
+			continue
+		}
+		match, err := a.Match()
+		if errors.Is(err, ap.ErrOverflow) {
+			overflowed++
+			continue
+		}
+		best, _ := bruteforce.MinSumK(c64, nil, k)
+		var sum int64
+		var pairs int
+		for u, v := range match {
+			if v >= 0 {
+				sum += c64[u][v]
+				pairs++
+			}
+		}
+		if err != nil || pairs != k || sum != best || int64(a.Cost()) != best {
+			t.Fatalf("%v, k = %d: %v, %v, cost %d; want %d pairs, cost %d", c, k, match, err, a.Cost(), k, best)
+		}
+		solved++
+	}
+	if rejected == 0 || overflowed == 0 || solved == 0 {
+		t.Errorf("rejected %d, overflowed %d, solved %d; want some of each", rejected, overflowed, solved)
+	}
+}
+
+// TestCardinalitySparse checks that the sparse solver takes the default
+// cardinality, which drops its fixes, and refuses any other until it
+// supports one.
+func TestCardinalitySparse(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 6))
+	for range 200 {
+		c, mask := randomRect(rng)
+		nU, nV := len(c), len(c[0])
+		a := newSparseMasked(t, rng, c, mask)
+		want := newSparseMasked(t, rng, c, mask)
+		u, v := rng.IntN(nU), rng.IntN(nV)
+		a.Fix(u, v, rng.IntN(2) == 0)
+		for _, k := range []int{0, min(nU, nV)} {
+			if err := a.SetCardinality(k); err != nil {
+				t.Fatalf("%v: SetCardinality(%d): %v", c, k, err)
+			}
+			checkSameMatch(t, a, want, nU, nV)
+		}
+		if s := min(nU, nV); s > 1 {
+			if err := a.SetCardinality(s - 1); err == nil || err.Error() != "lsap: cardinality not supported" {
+				t.Fatalf("%v: SetCardinality(%d): %v", c, s-1, err)
+			}
+			checkSameMatch(t, a, want, nU, nV)
+		}
 	}
 }
