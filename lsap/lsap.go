@@ -63,16 +63,16 @@ type kernel[T ap.Integer] interface {
 //
 // where minC and maxC are the smallest and largest costs. New requires that
 // no cost is the smallest value of T, and that M is less than the largest
-// value of T. For example, with T = int32 and n = 1000, costs in
+// value of T. For example, with T = int32 and a 1000×1000 matrix, costs in
 // [0, 2145338] are accepted but costs in [0, 2145339] are not, since
 // 1001·2145339 + 1 > 2³¹−1.
 //
-// Passing New doesn't mean that solving fits in T. Assign returns
+// Passing New doesn't mean that solving fits in T. Assign and Match return
 // [ap.ErrOverflow] if it would overflow T. That happens most often for costs
 // above about a third of the largest value of T, or once forbidden edges bring
 // M into the costs, but the dual prices can exceed the costs, so it can
 // happen for smaller costs too. Use a wider T in that case. To keep a solver
-// to fall back on, call Copy before Assign or Fix.
+// to fall back on, call Copy before solving or Fix.
 func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
 	a := new(LSAP[T])
 	if err := a.Reset(costs); err != nil {

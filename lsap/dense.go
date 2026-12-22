@@ -51,7 +51,7 @@ import (
 // follows the argument in solve's comment: Lawler's algorithm solves an
 // n×cols problem unchanged, provided every free column has the same price, 0.
 // A square problem is initialized and solved exactly as before. A rectangular
-// one starts from rowReduction, and after a fix that frees a column with a
+// one starts from initializeRect, and after a fix that frees a column with a
 // price other than 0, re-solves from scratch (see restart).
 type dense[T ap.Integer] struct {
 	m    T   // Cost of a removed edge; every real cost is below m
@@ -93,8 +93,8 @@ type dense[T ap.Integer] struct {
 // or if M doesn't fit below the largest value of T; see New. If initializing
 // would overflow T, reset still succeeds, and assign returns ap.ErrOverflow.
 //
-// A square problem is initialized as before (see initialize). A rectangular
-// one starts from row reduction instead (see rowReduction).
+// A square problem is initialized as before (see initialize), and a
+// rectangular one by initializeRect.
 func (a *dense[T]) reset(costs [][]T, transpose bool) error {
 	n, cols := len(costs), len(costs[0])
 	if transpose {
@@ -135,8 +135,9 @@ func (a *dense[T]) reset(costs [][]T, transpose bool) error {
 			a.owned[i].Store(true)
 		}
 		if transpose {
-			for _, crow := range costs {
-				row = append(row, crow[i])
+			row = resize(row, cols)
+			for j, crow := range costs {
+				row[j] = crow[i]
 			}
 		} else {
 			row = append(row, costs[i]...)
@@ -155,7 +156,7 @@ func (a *dense[T]) reset(costs [][]T, transpose bool) error {
 	if n == cols {
 		a.initialize()
 	} else {
-		a.rowReduction()
+		a.initializeRect()
 	}
 	return nil
 }
@@ -220,10 +221,10 @@ func abs[T ap.Integer](x T) T {
 //
 // None of this depends on the number of rows or columns, so the bounds hold
 // as they are for a rectangular problem, n rows by cols > n columns: every
-// bound above is on one cost and one or two dual prices. rowReduction sets
-// each u[i] to a cost and checks it against b, as initialize does; restart
-// sets u[i] = a[i][j] for each required edge, which has |a[i][j]| ≤ a0, and
-// assign rechecks it. The only bound that counts terms is the objective's,
+// bound above is on one cost and one or two dual prices. initializeRect
+// checks each price it sets against b, as initialize does; restart sets
+// u[i] = a[i][j] for each required edge, which has |a[i][j]| ≤ a0, and assign
+// rechecks it. The only bound that counts terms is the objective's,
 // which sums one cost per row: n of them, the number of pairs, whichever side
 // is larger. So sumFits uses n.
 func (a *dense[T]) margin() T {
@@ -446,9 +447,11 @@ func (a *dense[T]) remove(i, j int) {
 // it after a fix frees a column with a price other than 0, which only happens
 // in a rectangular problem (see freed).
 //
-// This is the design's simple rule for such fixes: re-solve from scratch. It
-// is correct because the solve then starts from the same state as a new
-// problem with the same fixes would, except that required edges are kept.
+// This is the design's simple rule for such fixes: re-solve from scratch.
+// Afterwards v = 0, so every free column has price 0, as path needs; every
+// other row has its smallest available cost as u[i], so the prices are
+// feasible; and every required edge has reduced cost 0. Unlike initializeRect,
+// it skips Augmenting_row_reduction, which knows nothing of required edges.
 func (a *dense[T]) restart() {
 	for j := range a.cols {
 		a.v[j], a.fBar[j] = 0, -1

@@ -234,3 +234,19 @@ func checkDensePreprocessed[T ap.Integer](t *testing.T, name string, a *dense[T]
 		}
 	}
 }
+
+// TestDenseRectFallback checks that when Augmenting_row_reduction would leave
+// the margin on a rectangular problem, initializeRect falls back to row
+// reduction alone. Here a0 = 42, so b = (127 − 42 − 1)/2 = 42. Row reduction
+// assigns row 0 to column 0. Row 1 takes column 0, setting v[0] = −42 − 0,
+// and row 0, displaced, would set v[0] = −42 − 1 = −43.
+func TestDenseRectFallback(t *testing.T) {
+	a := new(dense[int8])
+	if err := a.reset([][]int8{{-42, 1, 1}, {-42, 0, 1}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if a.overflow || !slices.Equal(a.u, []int8{-42, -42}) || !slices.Equal(a.v, []int8{0, 0, 0}) ||
+		!slices.Equal(a.f, []int{0, -1}) || !slices.Equal(a.fBar, []int{0, -1, -1}) {
+		t.Errorf("overflow %v, u %v, v %v, f %v, fBar %v; want row reduction", a.overflow, a.u, a.v, a.f, a.fBar)
+	}
+}

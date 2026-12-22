@@ -258,3 +258,105 @@ made about 88n row scans, and took longer than the whole old solve. Two-cost los
 with or without the cap. Its costs tie so often that three edge preprocessing
 already assigns every row, and Augmenting_row_reduction's full row scans, about
 2n of them, are extra work.
+
+## Dense rectangular `lsap` (#94)
+
+Date: 2026-12-22. Code: the #94 branch, which solves n×m problems natively in
+the dense kernel, against `v0.9.0`. Same machine as above; Linux
+7.0.0-48-generic, go1.27.0. Five rounds on an idle machine (load average 1.0 to
+1.5), alternating the two versions, at low priority on one pinned core:
+
+    AP_BENCH_LARGE=1 GOMAXPROCS=1 nice -n 19 taskset -c 4 ./old-lsap.test -test.run '^$' \
+        -test.bench 'DenseUniform|DenseIncremental|DenseCopy|LargeDense' -test.count 1 -test.benchmem
+    GOMAXPROCS=1 nice -n 19 taskset -c 4 ./old-klsap.test -test.run '^$' -test.bench '^BenchmarkDense$' -test.count 1 -test.benchmem
+    GOMAXPROCS=1 nice -n 19 taskset -c 4 ./old-qap.test -test.run '^$' -test.bench '^BenchmarkAssign$' -test.count 1 -test.benchmem
+    # and new-*.test; then, on the new code only:
+    AP_BENCH_LARGE=1 GOMAXPROCS=1 nice -n 19 taskset -c 4 ./new-lsap.test -test.run '^$' \
+        -test.bench RectDense -test.count 1 -test.benchmem
+
+### Native against padding
+
+`BenchmarkRectDense` times `New` plus `Match` on the n×m problem, against `New`
+plus `Assign` on the same problem padded to square with zero rows or columns
+(book §5.4.4). Medians of 5 runs, in milliseconds. Native won every run of every
+case.
+
+| class | n × m | native | padded | padded / native | native memory | padded memory |
+|---|---|---|---|---|---|---|
+| uniform | 1,000 × 2,000 | 6.86 | 22.5 | 3.3 | 15.7 MiB | 31.4 MiB |
+| uniform | 1,000 × 10,000 | 24.5 | 1,016 | 42 | 78.5 MiB | 782 MiB |
+| uniform | 100 × 10,000 | 1.74 | 1,027 | 591 | 8.1 MiB | 782 MiB |
+| uniform | 2,000 × 1,000 | 14.7 | 789 | 54 | 15.8 MiB | 31.4 MiB |
+| uniform | 10,000 × 1,000 | 70.2 | 7,931 | 113 | 78.6 MiB | 782 MiB |
+| geometric | 1,000 × 2,000 | 8.25 | 23.5 | 2.8 | 15.7 MiB | 31.4 MiB |
+| geometric | 1,000 × 10,000 | 24.6 | 1,006 | 41 | 78.5 MiB | 782 MiB |
+| geometric | 100 × 10,000 | 1.74 | 1,024 | 588 | 8.1 MiB | 782 MiB |
+| geometric | 2,000 × 1,000 | 19.5 | 1,180 | 60 | 15.8 MiB | 31.4 MiB |
+| geometric | 10,000 × 1,000 | 70.0 | 9,400 | 134 | 78.6 MiB | 782 MiB |
+
+Padding with zero columns (n > m) is much slower than with zero rows, probably
+because every row of the padded problem then ties at cost 0 in many columns.
+
+### Augmenting_row_reduction after row reduction
+
+The native solve starts from row reduction. One pass of Augmenting_row_reduction
+after it helps everywhere; a second pass, as the square preprocessing makes,
+gives back most of the gain. Medians of 3 alternating runs of the native cases,
+in milliseconds, on an earlier build of the branch that transposed less
+efficiently (hence the slower times for n > m):
+
+| class | n × m | row reduction | + 1 pass | change | + 2 passes |
+|---|---|---|---|---|---|
+| uniform | 1,000 × 2,000 | 11.8 | 6.99 | −41% | 8.04 |
+| uniform | 1,000 × 10,000 | 33.4 | 24.5 | −27% | 30.4 |
+| uniform | 100 × 10,000 | 2.38 | 1.70 | −29% | 2.25 |
+| uniform | 2,000 × 1,000 | 23.9 | 18.9 | −21% | 20.1 |
+| uniform | 10,000 × 1,000 | 117 | 108 | −8% | 113 |
+| geometric | 1,000 × 2,000 | 12.9 | 8.20 | −36% | 9.40 |
+| geometric | 1,000 × 10,000 | 33.4 | 24.9 | −25% | 30.7 |
+| geometric | 100 × 10,000 | 2.28 | 1.71 | −25% | 2.40 |
+| geometric | 2,000 × 1,000 | 27.2 | 23.9 | −12% | 25.6 |
+| geometric | 10,000 × 1,000 | 118 | 110 | −7% | 115 |
+
+Every change was separated. The kernel keeps one pass. Building the transposed
+cost rows at full length, rather than by appending, then cut the times for n > m
+by 18–36%, and their memory from 358 MiB to 79 MiB at 10,000 × 1,000.
+
+### Square problems against v0.9.0
+
+Medians, in milliseconds. "Separate" means every run of one version was faster
+than every run of the other. Memory per operation grows by 32 bytes, the larger
+`LSAP` struct.
+
+| benchmark | v0.9.0 | #94 | change | separate |
+|---|---|---|---|---|
+| `DenseUniform100` | 0.139 | 0.139 | −0.2% | no |
+| `DenseUniform1K` | 18.5 | 18.6 | +0.4% | no |
+| `DenseIncremental1Kx100` | 131 | 130 | −0.3% | no |
+| `DenseCopy1Kx1K` | 32.8 | 32.8 | −0.2% | no |
+| `LargeDense`, uniform, n = 1,000 | 18.5 | 18.5 | 0.0% | no |
+| `LargeDense`, uniform, n = 5,000 | 872 | 879 | +0.8% | no |
+| `LargeDense`, geometric, n = 1,000 | 93.4 | 93.1 | −0.3% | no |
+| `LargeDense`, geometric, n = 5,000 | 7,181 | 7,184 | 0.0% | no |
+| `LargeDense`, two-cost, n = 1,000 | 10.1 | 10.0 | −0.4% | no |
+| `LargeDense`, two-cost, n = 5,000 | 299 | 299 | +0.1% | no |
+| `LargeDense`, Machol–Wien, n = 1,000 | 1,618 | 1,618 | 0.0% | no |
+| `LargeDense`, Machol–Wien, n = 2,000 | 12,940 | 12,950 | +0.1% | no |
+| `klsap` `Dense`, n = 100, k = 10 | 12.5 | 12.9 | +2.7% | yes |
+| `klsap` `Dense`, n = 100, k = 100 | 113 | 116 | +2.7% | yes |
+| `klsap` `Dense`, n = 1,000, k = 10 | 6,392 | 6,172 | −3.4% | yes |
+| `qap` `Assign`, uniform, n = 9 | 2.84 | 2.88 | +1.6% | no |
+| `qap` `Assign`, grid, n = 9 | 1.04 | 1.05 | +0.5% | no |
+| `qap` `Assign`, uniform, n = 12 | 99.0 | 100 | +1.4% | yes |
+| `qap` `Assign`, grid, n = 12 | 61.3 | 62.4 | +1.7% | no |
+
+The `klsap` differences, in both directions, are code placement. Its time is
+about 80% in `path`, whose instructions are the same in both versions; in the
+`klsap` test binaries the function starts 32 bytes into a 64-byte line in
+v0.9.0 and at the start of one in #94. In the `lsap` binaries the two start
+alike, and an earlier build of the branch that placed it as the `klsap` binary
+does ran Machol–Wien 3.5% slower. Following [Small differences](README.md#small-differences),
+six builds of each version with `-ldflags=-randlayout=1` to `6`, two runs each,
+give means of 12.68 and 12.72 ms (+0.3%) at k = 10, and 114.9 and 115.5 ms (+0.6%)
+at k = 100. Each version's builds split into a fast group and a slow one, about
+3% apart.
