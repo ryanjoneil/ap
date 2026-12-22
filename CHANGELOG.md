@@ -12,6 +12,10 @@ Added:
   `ap.ErrInfeasible` for a problem that isn't square. Solving 1,000×10,000
   natively is about 40 times faster than padding it to square. `klsap` and the
   `lsap` CLI still reject non-square matrices.
+* #96: The sparse `lsap` solver solves rectangular problems, built with
+  `lsap.NewSparseRect(nU, nV, edges)`. An element of the larger side may have
+  no edges. Solving 1,000×2,000 natively is about 260 times faster than
+  padding it to square.
 
 ## v0.9.0
 
