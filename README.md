@@ -547,7 +547,7 @@ fmt.Println(m, a.Cost()) // [-1 1 2] 2
 
 Both variants report dual prices and reduced costs, and both are incremental:
 `Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
-next `Assign` re-solves from the previous solution rather than starting over.
+next solve (`Assign` or `Match`) re-solves from the previous solution rather than starting over.
 Fixes that conflict, such as requiring a forbidden edge, make `Assign` return
 `ap.ErrInfeasible`. `ReducedCost` returns `(T, bool)`, where the bool is false
 for an edge that is missing, forbidden, or blocked by a required edge. `Copy`
