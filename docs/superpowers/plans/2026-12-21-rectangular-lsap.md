@@ -4,7 +4,7 @@
 
 **Goal:** `lsap` solves n×m problems and problems that ask for exactly k pairs, dense and sparse, with dual prices that prove the answer, in Go, the CLI and Python.
 
-**Architecture:** The `dense` and `sparse` kernels are generalized from n×n to rows×cols, where the kernel's rows are always the side that must be fully assigned. `LSAP` owns orientation: it transposes the input if needed and maps indices, matches and prices back. For k < min(n, m), the kernel gets one extra column, the pool, with cost δ on every row and capacity L − k.
+**Architecture:** The `dense` and `sparse` kernels are generalized from n×n to rows×cols, where the kernel's rows are always the side that must be fully assigned. `LSAP` owns orientation: it transposes the input if needed and maps indices, matches and prices back. For k < min(n, m), the kernel gets one extra column, the pool, with cost δ on every row and capacity s − k (amended 2026-12-22, Task 5R).
 
 **Tech Stack:** Go 1.27, standard library only; Python (`uv`, numpy, pytest, mypy, ruff) for `apsolve`.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Standard library only; library costs are integers (`ap.Integer`); the API changes are additive.
-- s = min(n, m), L = max(n, m). Kernel rows are the smaller side when k = s, the larger when k < s. Square with k = n never transposes and keeps today's code path, preprocessing and pinned dual prices.
+- s = min(n, m), L = max(n, m). Kernel rows are always the smaller side (amended 2026-12-22; Tasks 4–5 first used the larger side when k < s, which Task 5R replaces). Square with k = n never transposes and keeps today's code path, preprocessing and pinned dual prices.
 - δ = min(0, minC − 1). Free kernel columns always have price 0; every kernel column price is ≤ 0 (except in square k = n problems).
 - Never store more than one pool entry per kernel row.
 - Every solve is checked against `internal/bruteforce`. Every departure from a source gets a comment. Citations are checked against the paper or the book's bibliography, never memory.
@@ -263,6 +263,29 @@ func TestCardinalityExactlyK(t *testing.T) {
 - [ ] **Step 6: Benchmarks.** `BenchmarkCardinality{Dense,Sparse}/n=…/m=…/k=…/{native,padded}`: dense 1000×1000 and 1000×2000, sparse 1000×2000 padded and native, and sparse 10000×100000 native; k = s/10, s/2, s − 1. `padCardinality(c [][]int64, k int) [][]int64` is Volgenant's square problem of size n + m − k with a prohibitive corner. Use Task 2's rules.
   - **Watch for:** row reduction fills the pool first, because δ is below every real cost. Each of the k augmentations then labels the full pool and scans every pooled row, for about k·L·s work, so native may lose at large k. If it does, take the numbers and a rule (for example, pad above some k/s) to the owner before opening the PR.
 - [ ] **Step 7:** Run all checks and commit. Open PR 4 with both tasks.
+
+---
+
+### Task 5R: Volgenant orientation for k < s (amendment, PR 4)
+
+*Added 2026-12-22 after Task 5's benchmarks: with the larger side as rows, k near s was up to 46× slower than padding (dense) and 4,400× slower than k = s (sparse 10⁴×10⁵: 18.5 s). The papers ([679] §2, [99] §3) put the smaller side in the rows with s − k dummies. See the amended spec, "k-cardinality".*
+
+**Files:** `lsap/lsap.go`, `lsap/dense.go`, `lsap/initialize.go`, `lsap/solve.go`, `lsap/sparse.go`, `lsap/doc.go`, `README.md`, `CHANGELOG.md`, `bench/RESULTS.md`; `lsap/rect_test.go`, `lsap/rect_bench_test.go`.
+
+**Interfaces:** unchanged from Tasks 4–5 (`SetCardinality`, `reset(…, capacity)`, `newSparse(…, capacity)`, `original`, `checkMatch`, `checkMatchReq`). Capacity becomes s − k.
+
+**Decisions:**
+- **Orientation:** for every k, kernel rows are the smaller side; `transposed` depends only on nU > nV. The pool has capacity s − k.
+- **Start:** pool the s − k rows with the largest row minima (ties: any fixed order) with u = δ, v = 0, v_p = 0; the other k rows get u = row minimum and are assigned greedily to a free column of reduced cost 0 where possible. Required edges are honored as in `restart`. Benchmark this against plain row reduction, and Augmenting_row_reduction on the non-pooled rows against none; keep what wins.
+- **Duals:** the mapping is unchanged in form: kernel rows (now the smaller side) report a[i] + v_p − δ, columns v[j], w = δ − v_p.
+- **Square path:** apply Task 5's prototype that restores v0.9.0's shape of the `path` loop (scratchpad `t5-protoA-path.diff`) or an equivalent: one row scanned per iteration without a pool, pooled rows scanned in a cold helper.
+- **Citations:** replace "ours" with [679] §2 (transformation, the aggregated slack column, exactly-k proof), [432] via [679] for the semi-assignment link, [99] §3 for the start, and [677]/[99] §2 for the rectangular design (Tasks 2–3 code comments, `doc.go`, README). Crouse becomes "see also".
+
+- [ ] **Step 1:** Tests: all existing `TestCardinality*` tests must keep passing on both kernels. Add `TestCardinalityOrientation`: for 3×5 and 5×3 with k = 1 and 2, the kernel's row count is 3 (an internal test in package `lsap`).
+- [ ] **Step 2:** Implement the orientation, capacity and start in both kernels.
+- [ ] **Step 3:** `go test ./...` — PASS.
+- [ ] **Step 4:** Benchmarks as in Task 5 Step 6, native vs padded, plus the square benchmarks against v0.9.0. If native still loses anywhere, report the numbers to the owner (Approach 3 is the fallback).
+- [ ] **Step 5:** Run all checks and commit. Open PR 4.
 
 ---
 

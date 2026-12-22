@@ -11,6 +11,9 @@ only k pairs may be wanted from a larger matrix. SciPy's `linear_sum_assignment`
 the main point of comparison for `ap`, accepts rectangular input. The roadmap and
 the [literature review](2026-12-20-literature-review.md) (§1 items 3–6, §3 item 14)
 make this the next `lsap` milestone, with Crouse (2016) as the reference design.
+(Amended 2026-12-22: the design follows Volgenant's rectangular LAPJV [677] as
+Bijsterbosch and Volgenant [99] describe it, and Volgenant's k-cardinality
+transformation [679]. Crouse (2016) could not be obtained and is a "see also".)
 
 ## Goals
 
@@ -128,7 +131,7 @@ returns c[u][v] − U[u] − V[v] − W.
 ### Orientation
 
 Let s = min(n, m) and L = max(n, m). The kernel's rows are the side it must
-assign fully: the smaller side when k = s, and the larger side when k < s (see
+assign fully, which is always the smaller side (amended 2026-12-22; see
 "k-cardinality"). If that isn't the caller's rows, the kernel stores the
 transpose and maps indices in and out at the API (`Match`, `DualPrices`,
 `ReducedCost`, `Fix`). Square problems with k = n never transpose.
@@ -142,8 +145,10 @@ free column has the same price**, which the search treats as the sink. Starting
 from v = 0, a column's price only falls while it is in the search tree, and a
 column joins the tree only once it is assigned or is the end of the path, which
 then becomes assigned. Assigned columns stay assigned. So free columns stay at 0,
-and assigned ones at ≤ 0, as the dual above needs. Crouse (2016) and SciPy use
-the same rule.
+and assigned ones at ≤ 0, as the dual above needs. This is Volgenant's
+rectangular LAPJV, RJV ([677], as Bijsterbosch and Volgenant describe it in [99]
+§2: no column reduction, Augmenting_row_reduction from v = 0, free jobs at price
+0, v ≤ 0). Crouse (2016) and SciPy use the same rule.
 
 - **Initialization for non-square problems:** column reduction sets a free
   column's price to its column minimum, which breaks the rule. So non-square
@@ -163,73 +168,69 @@ the same rule.
 
 ### k-cardinality
 
-Let L = max(n, m). Add L − k dummy elements to the smaller side, each joined to
-every element of the larger side, and to nothing else, at cost
+*(Amended 2026-12-22. The first version put the larger side in the rows with
+L − k dummies. It was correct but up to 4,400× slower than k = s near k = s,
+because the pool held about L rows that every augmentation rescanned. The
+papers, once obtained, give the orientation below.)*
+
+The kernel's rows are the smaller side, as for k = s. Add s − k dummy columns,
+each joined to every row at cost
 
     δ = min(0, minC − 1)
 
-where minC is the smallest real cost. The smaller side then has s + L − k ≥ L
-elements, so the larger side becomes the one the kernel fully assigns. Then:
+where minC is the smallest real cost. This is Volgenant's transformation
+([679] §2: an m×(n + m − k) problem with m − k slack columns, after shifting
+costs to be positive; δ below every real cost is that shift). Every row must be
+assigned, so:
 
-- **At least k real pairs:** at most L − k of the larger side's elements can go
-  to dummies.
-- **At most k real pairs:** let f(j) be the least cost of j real pairs. f is
-  convex in j, as the cost of a min-cost flow is in the flow, so f(j) − f(k) ≥
-  (j − k)·(f(1) − f(0)) ≥ (j − k)·minC > (j − k)·δ for j > k. A solution with
-  j > k real pairs uses j − k fewer dummies, so it costs f(j) + (L − j)·δ >
-  f(k) + (L − k)·δ. The kernel therefore fills every dummy, leaving exactly k
-  real pairs.
+- **At least k real pairs:** at most s − k rows can go to dummies.
+- **At most k real pairs:** with more than k real pairs some dummy is free, and
+  moving one real pair's row to it changes the cost by δ − c < 0.
 
-δ must be strictly below minC. With δ = 0, costs of 0 or less give more than k
-pairs; the design's review found this with c = [[−1, −1], [−1, −1]], k = 1.
-Making the dummies cheaper doesn't change which real pairs are optimal, only
-how many. Report `Cost` as the kernel's cost minus (L − k)·δ.
-
-Volgenant's square transformation ([679], as the book summarizes it in §5.4.2)
-forces the count with dummies on both sides instead. This one-sided form, with
-δ below every real cost, is ours: **the builder checks [679] and [99] before
-citing them, and the doc comment gives the argument above.** Brute-force tests
+So an optimum has exactly k real pairs. Report `Cost` as the kernel's cost
+minus (s − k)·δ. δ must be strictly below minC: with δ = 0, costs of 0 or less
+give more than k pairs (c = [[−1, −1], [−1, −1]], k = 1). Brute-force tests
 check it for every k, including negative and all-equal costs.
-
-So for k < s, the kernel's rows are the *larger* side. The orientation rule
-above becomes: the kernel's rows are the side that gets fully assigned.
 
 - **Overflow:** δ widens the cost range by at most 1. `New` and `NewSparseRect`
   already reject the smallest value of T as a cost. They must also reject
   minC − 1 being the smallest value when k < s, which `SetCardinality` checks.
   bigM and the margins use the widened range.
-- **The dummies are never explicit, in either kernel.** There are L − k of
-  them, each joined to all L kernel rows, which is up to L² entries. They are
-  interchangeable, so they are one pooled column with capacity L − k and one
-  price v_p.
+- **The dummies are one pooled column** with capacity s − k and one price v_p,
+  never stored per dummy. [679] §2 itself aggregates the slack columns into one
+  column, which turns the problem into a semi-assignment problem (Kennington
+  and Wang, book [432], adapted LAPJV to it).
   - While the pool has spare capacity it is a free column. The search stops
-    on reaching it, so it is never inside the tree and keeps the free price,
-    as the rule above requires.
+    on reaching it, so it is never inside the tree and keeps the free price.
   - Once full, it acts as an assigned column.
   - When the search labels it, every row assigned to the pool joins the tree
     at the same distance, since each has reduced cost 0 on its pool edge.
 
   How each kernel represents the pool is the builder's call.
+- **Start:** Bijsterbosch and Volgenant ([99] §3) initially assign to the
+  dummies the s − k rows with the largest row minima and leave the k rows with
+  the smallest minima free. With v = 0 and v_p = 0, pooled rows get u = δ and
+  free rows their row minimum, which is dual feasible. Whether
+  Augmenting_row_reduction helps on the k free rows is for benchmarks.
 - **Infeasibility:** if the real edges admit no matching of size k, some
   kernel row can reach neither a real column nor spare pool capacity, and
-  `Match` returns `ap.ErrInfeasible`. In the dense kernel that shows up as an
-  assignment that uses the forbidden-edge cost M, as it does now.
+  `Match` returns `ap.ErrInfeasible`.
 
 #### Dual prices under the transformation
 
-The larger side's elements are equality rows in the kernel, with free prices
-a[j]. The pool's price is v_p, and its edge constraint is a[j] + v_p ≤ δ, tight
-for any j assigned to the pool. Report:
+The smaller side's elements are equality rows in the kernel, with free prices
+a[i]. The pool's price is v_p, and its edge constraint is a[i] + v_p ≤ δ, tight
+for any i assigned to the pool. Report:
 
-- the larger side's price a[j] + v_p − δ: ≤ 0, and 0 when j is unassigned;
-- the smaller side's price as the kernel's column price;
+- the smaller side's price a[i] + v_p − δ: ≤ 0, and 0 when i is unassigned;
+- the larger side's price as the kernel's column price;
 - w = δ − v_p.
 
-Each original constraint then reads (a[j] + v_p − δ) + v[i] + (δ − v_p) =
-a[j] + v[i] ≤ c[i][j], which is the kernel's own constraint. The pool is full,
-so the kernel's dual objective is Σ a + Σ v + (L − k)·v_p, which equals the
+Each original constraint then reads (a[i] + v_p − δ) + v[j] + (δ − v_p) =
+a[i] + v[j] ≤ c[i][j], which is the kernel's own constraint. The pool is full,
+so the kernel's dual objective is Σ a + Σ v + (s − k)·v_p, which equals the
 kernel's cost. The reported objective is Σ(a + v_p − δ) + Σ v + k·(δ − v_p) =
-kernel cost − (L − k)·δ, which equals `Cost`. Complementary slackness carries
+kernel cost − (s − k)·δ, which equals `Cost`. Complementary slackness carries
 over the same way.
 
 ### Fix and incremental re-solves
@@ -308,9 +309,10 @@ square, so this path isn't performance-critical in v0.10.
 
 Each new kernel path cites, in its doc comment and in `lsap/doc.go`:
 
-- Crouse 2016, the rectangular solve, checked against the paper;
-- book §5.4.4 and Bijsterbosch and Volgenant [99];
-- book §5.4.2 and Volgenant [679], the k-cardinality transformation.
+- Volgenant [677] and Bijsterbosch and Volgenant [99] §2 (book §5.4.4), the
+  rectangular solve; Crouse 2016 as "see also", from its bibliographic record;
+- Volgenant [679] §2 (book §5.4.2), the k-cardinality transformation and the
+  pooled column; [99] §3, the start.
 
 Each gets an entry in the README References.
 
