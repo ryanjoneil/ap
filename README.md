@@ -737,7 +737,7 @@ fmt.Println(p, q.Cost())
 ## Python
 
 The [`apsolve`](python/README.md) package in `python/` runs these solvers from
-Python.
+Python. Its `lsap` takes rectangular costs and `k=`, as the CLI does.
 
 ## Benchmarks
 
