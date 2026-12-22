@@ -10,8 +10,8 @@ Added:
 * #94: The dense `lsap` solver accepts rectangular n×m cost matrices, and
   `Match` returns the column assigned to each row, or −1. `Assign` returns
   `ap.ErrInfeasible` for a problem that isn't square. Solving 1,000×10,000
-  natively is about 40 times faster than padding it to square. `klsap` and the
-  `lsap` CLI still reject non-square matrices.
+  natively is about 40 times faster than padding it to square. `klsap` and
+  `lbap` still reject non-square matrices.
 * #96: The sparse `lsap` solver solves rectangular problems, built with
   `lsap.NewSparseRect(nU, nV, edges)`. An element of the larger side may have
   no edges. Solving 1,000×2,000 natively is about 260 times faster than
@@ -25,6 +25,15 @@ Added:
   s/2, and 1.2 to 1.4 times at k = s − 1 on 1,000×2,000, but up to 1.8 times
   slower at k = s − 1 on 1,000×1,000. Sparse 1,000×2,000 is 90 to 1,000 times
   faster than padding.
+* #100: The `lsap` command accepts rectangular cost matrices and sparse
+  `{"nu", "nv", "edges"}` input, and has a flag `-k` for the number of pairs.
+  Answers that aren't a full square assignment have a `"matching"` in place
+  of a `"permutation"`, and `-dual` adds `"w"` when it isn't 0. In `apsolve`,
+  `lsap` accepts rectangular costs and `k=`; its result has `matching` and
+  `w`, and `permutation` is None unless the problem is square and fully
+  matched. `Assignment.permutation` is now typed `NDArray | None` for every
+  `Assignment`, so strict-mypy callers of `lbap` and `klsap` need to narrow
+  it, though it is never None there.
 
 ## v0.9.0
 

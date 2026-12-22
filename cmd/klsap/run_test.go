@@ -139,3 +139,12 @@ func TestOverflowAfterResults(t *testing.T) {
 		t.Errorf("%d %q %q", code, out, errOut)
 	}
 }
+
+func TestRectangularInput(t *testing.T) {
+	for _, in := range []string{`[[1,2]]`, `{"nu":1,"nv":2,"edges":[[0,1,1]]}`} {
+		code, out, errOut := runString([]string{"-k", "1"}, in)
+		if code != 1 || out != "" || !strings.HasPrefix(errOut, "klsap: ") {
+			t.Errorf("%s: %d %q %q", in, code, out, errOut)
+		}
+	}
+}

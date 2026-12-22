@@ -270,9 +270,9 @@ func abs[T ap.Integer](x T) T {
 // both right-hand sides lie in [0, 2b] and can't overflow. path also lowers
 // each unlabelled pi[j] by d, and pi[j] ≥ d, so pi[j] − d ≥ 0. increase
 // doesn't touch the dual prices. fix(i, j, false) doesn't either, but unless a
-// required edge already blocks (i, j), it can raise A, which lowers b. fix(i, j, true) sets u[i] = a[i][j] − v[j], which
-// can leave the margin. So assign recomputes b and rechecks every dual price
-// before solving.
+// required edge already blocks (i, j), it can raise A, which lowers b.
+// fix(i, j, true) sets u[i] = a[i][j] − v[j], which can leave the margin. So
+// assign recomputes b and rechecks every dual price before solving.
 //
 // a0 ≤ maxT, since no cost is the smallest value of T, and |m| ≤ maxT − 1,
 // since minC < m < maxT. So maxT − A − 1 doesn't overflow, and it is

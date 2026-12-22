@@ -625,10 +625,13 @@ func (a *sparse[T]) clear() {
 // poolStart is the dense kernel's poolStart (see that for the source and the
 // argument), over the edges that are neither removed nor into a required
 // column. A row with no such real edge gets ρ[i] = maxT, which no cost
-// equals, so it goes into the pool first, and B is then outside the margin,
-// so B = δ. Such a row is left free only if every pooled row has no real
-// edge either; then the search finds the problem infeasible. Each pooled
-// row's rowEdge is its pool edge, the last in the row.
+// equals, so it is pooled first. B is the smallest ρ among the pooled rows,
+// so B = δ if every pooled row lacks a live real edge (maxT is outside the
+// margin); otherwise B is that finite minimum, unless the pool doesn't fill
+// or B or δ − B leaves the margin (see poolBound). Such a row is left free
+// only if every pooled row has no real edge either; then the search finds the
+// problem infeasible. Each pooled row's rowEdge is its pool edge, the last in
+// the row.
 func (a *sparse[T]) poolStart() {
 	g, c := a.g, a.c
 	removed, fixRow := a.removed, a.fixRow // nil if none

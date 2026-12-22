@@ -4,7 +4,7 @@ A thin Python interface to the [`ap`](../README.md) solvers in this repo.
 
 | function | problem |
 |---|---|
-| `lsap(costs)` | linear sum assignment: minimize the total cost |
+| `lsap(costs)` | linear sum assignment: minimize the total cost, for any n×m costs and optionally exactly `k` pairs |
 | `klsap(costs, k)` | the `k` cheapest linear sum assignments, in order |
 | `lbap(costs)` | linear bottleneck assignment: minimize the largest cost used |
 | `mcm(graph)` | maximum cardinality bipartite matching |
@@ -34,6 +34,12 @@ for a in ap.klsap(costs, 3):
 # 265 [3 2 1 0]
 # 276 [1 3 2 0]
 # 280 [2 3 1 0]
+
+# Costs needn't be square, and k asks for exactly k pairs. Then matching holds
+# the column of each row, or -1, and permutation is None unless it's a full
+# square assignment. w is the dual price of the cardinality constraint.
+r = ap.lsap([[4, 1, 3], [2, 0, 5]], k=1)
+print(r.cost, r.matching, r.permutation, r.w)  # 0 [-1  1] None 1
 
 print(ap.lbap(costs).cost)  # 90
 print(ap.mcm([[True, False, True], [True, False, False]]).matching)  # [2 0]
@@ -78,8 +84,9 @@ print(ap.lsap([[1.5, 2], [2, 1.5]], scale=10).cost)  # 3.0
 ```
 
 Errors derive from `APError`: `InfeasibleError`, `InvalidProblemError` (also a
-`ValueError`) and `CostOverflowError` (also an `OverflowError`). `klsap` returns
-an empty list for an infeasible problem instead of raising.
+`ValueError`) and `CostOverflowError` (also an `OverflowError`). `lbap` and
+`klsap` still require square costs. `klsap` returns an empty list for an
+infeasible problem instead of raising.
 
 ## How it works
 

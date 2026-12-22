@@ -2,7 +2,7 @@
 
 import math
 import operator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -19,11 +19,12 @@ class Assignment:
 
     Attributes:
         cost: The objective value: an int, or a float if scale was given.
-        permutation: The column assigned to each row.
+        permutation: The column assigned to each row. For `lsap`, None unless
+            the problem is square and every row is matched.
     """
 
     cost: int | float
-    permutation: NDArray[np.int64]
+    permutation: NDArray[np.int64] | None
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,13 +34,19 @@ class LSAPResult(Assignment):
     Attributes:
         u: The dual price of each row, or None if duals=False.
         v: The dual price of each column, or None if duals=False.
+        w: The dual price of the cardinality constraint, 0 unless fewer pairs
+            than the smaller side were requested, or None if duals=False.
         reduced_costs: A matrix for dense input, or one value per edge, in the
             order the edges were given, for sparse input. None if not requested.
+            An entry is its cost less u, v and w.
+        matching: The column matched to each row, or -1, always set.
     """
 
     u: NDArray[Any] | None = None
     v: NDArray[Any] | None = None
     reduced_costs: NDArray[Any] | None = None
+    matching: NDArray[np.int64] = field(default_factory=lambda: _ints([]))
+    w: int | float | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -73,35 +80,54 @@ class Matching:
 def lsap(
     costs: Costs,
     *,
+    k: int | None = None,
     scale: float | None = None,
     duals: bool = True,
     reduced_costs: bool = False,
 ) -> LSAPResult:
-    """Find a perfect assignment of minimum total cost.
+    """Find an assignment of minimum total cost.
+
+    By default it assigns every row of the smaller side, so a square problem
+    gets a perfect assignment. With `k` it assigns exactly k pairs.
 
     Args:
-        costs: A square matrix, an `Edges`, or a SciPy sparse matrix. In a sparse
-            problem, a missing edge is forbidden and a stored zero costs zero.
+        costs: A matrix, an `Edges`, or a SciPy sparse matrix. It needn't be
+            square. In a sparse problem, a missing edge is forbidden and a
+            stored zero costs zero.
+        k: The number of pairs to assign, from 1 to the smaller side, or None
+            for as many as possible.
         scale: Multiply each cost by this and round it to an integer, to accept
             fractional costs. Results are divided by it again.
-        duals: Return the dual prices u and v. The solver finds them anyway, so
-            this costs almost nothing.
+        duals: Return the dual prices u, v and w. The solver finds them anyway,
+            so this costs almost nothing.
         reduced_costs: Also return the reduced costs. These take as much memory as
             the costs, so they are off by default.
 
     Raises:
-        InfeasibleError: No perfect assignment exists.
-        InvalidProblemError: The input is malformed.
+        InfeasibleError: No such assignment exists.
+        InvalidProblemError: The input is malformed, or k is out of range.
         CostOverflowError: Solving would overflow 64-bit integers.
     """
-    problem, out = _solve("lsap", costs, scale, *["-dual"] * (duals or reduced_costs))
-    u = v = rc = None
+    args = ["-dual"] * (duals or reduced_costs)
+    if k is not None:
+        k = operator.index(k)
+        if k < 1:
+            raise InvalidProblemError(f"k must be at least 1, not {k}")
+        args.append(f"-k={k}")
+    problem, out = _solve("lsap", costs, scale, *args, square=False)
+    u = v = w = rc = None
     if duals or reduced_costs:
         u, v = _ints(out["dual"]["u"]), _ints(out["dual"]["v"])
+        w_int = out["dual"].get("w", 0)
         if reduced_costs:
-            rc = _unscale(problem.reduced_costs(u, v), scale)
-        u, v = (_unscale(u, scale), _unscale(v, scale)) if duals else (None, None)
-    return LSAPResult(_unscale(out["cost"], scale), _ints(out["permutation"]), u, v, rc)
+            rc = _unscale(problem.reduced_costs(u, v, w_int), scale)
+        if duals:
+            u, v, w = _unscale(u, scale), _unscale(v, scale), _unscale(w_int, scale)
+        else:
+            u = v = None
+    matching = _ints(out["matching" if "matching" in out else "permutation"])
+    permutation = _ints(out["permutation"]) if "permutation" in out else None
+    return LSAPResult(_unscale(out["cost"], scale), permutation, u, v, rc, matching, w)
 
 
 def lbap(costs: Costs, *, scale: float | None = None) -> Assignment:
@@ -243,12 +269,13 @@ def _solve(
     scale: float | None,
     *args: str,
     infeasible_ok: bool = False,
+    square: bool = True,
 ) -> tuple[CostProblem, dict[str, Any]]:
     _check_scale(scale)
-    problem = to_costs(costs, scale)
+    problem = to_costs(costs, scale, square=square)
     out = run(solver, problem.encode(), *args)
     if out["status"] == "infeasible" and not infeasible_ok:
-        raise InfeasibleError("no perfect assignment exists")
+        raise InfeasibleError("no such assignment exists")
     return problem, out
 
 

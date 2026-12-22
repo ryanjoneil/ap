@@ -15,11 +15,11 @@ import (
 
 func TestReadCosts(t *testing.T) {
 	c, err := ReadCosts(strings.NewReader(`[[1,2],[3,4]]`), 0)
-	if err != nil || c.N != 2 || !reflect.DeepEqual(c.Dense, [][]int64{{1, 2}, {3, 4}}) {
+	if err != nil || c.N != 2 || c.NV != 2 || !reflect.DeepEqual(c.Dense, [][]int64{{1, 2}, {3, 4}}) {
 		t.Errorf("dense: %+v %v", c, err)
 	}
 	c, err = ReadCosts(strings.NewReader(" \n{\"n\":3,\"edges\":[[0,1,15],[2,0,11]]} \n"), 0)
-	if err != nil || c.N != 3 || !reflect.DeepEqual(c.Edges, []ap.Edge[int64]{{U: 0, V: 1, Cost: 15}, {U: 2, V: 0, Cost: 11}}) {
+	if err != nil || c.N != 3 || c.NV != 3 || !reflect.DeepEqual(c.Edges, []ap.Edge[int64]{{U: 0, V: 1, Cost: 15}, {U: 2, V: 0, Cost: 11}}) {
 		t.Errorf("sparse: %+v %v", c, err)
 	}
 	c, err = ReadCosts(strings.NewReader(`[[1.25, 0.005]]`), 100)
@@ -244,5 +244,34 @@ func TestReadQAP(t *testing.T) {
 		if _, err := ReadQAP(strings.NewReader(tt.input), tt.scale); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s, scale %v: got error %v; want one containing %q", tt.input, tt.scale, err, tt.want)
 		}
+	}
+}
+
+func TestReadRectCosts(t *testing.T) {
+	c, err := ReadRectCosts(strings.NewReader(`[[1,2,3]]`), 0)
+	if err != nil || c.N != 1 || c.NV != 3 || !reflect.DeepEqual(c.Dense, [][]int64{{1, 2, 3}}) {
+		t.Errorf("dense: %+v %v", c, err)
+	}
+	c, err = ReadRectCosts(strings.NewReader(`{"nu":1,"nv":2,"edges":[[0,1,5]]}`), 0)
+	if err != nil || c.N != 1 || c.NV != 2 || !reflect.DeepEqual(c.Edges, []ap.Edge[int64]{{U: 0, V: 1, Cost: 5}}) {
+		t.Errorf("nu/nv: %+v %v", c, err)
+	}
+	c, err = ReadRectCosts(strings.NewReader(`{"n":3,"edges":[]}`), 0)
+	if err != nil || c.N != 3 || c.NV != 3 {
+		t.Errorf("n: %+v %v", c, err)
+	}
+	for _, in := range []string{
+		`{"n":2,"nu":1,"nv":2,"edges":[]}`, `{"n":2,"nv":2,"edges":[]}`, `{"nu":1,"edges":[]}`, `{"edges":[]}`,
+	} {
+		if _, err := ReadRectCosts(strings.NewReader(in), 0); err == nil {
+			t.Errorf("%s: no error", in)
+		}
+	}
+	_, err = ReadRectCosts(strings.NewReader(`{"n":2,"nu":1,"nv":2,"edges":[]}`), 0)
+	if err == nil || !strings.Contains(err.Error(), `give either "n" or "nu" and "nv"`) {
+		t.Errorf("both: %v", err)
+	}
+	if _, err := ReadCosts(strings.NewReader(`{"nu":1,"nv":2,"edges":[]}`), 0); err == nil {
+		t.Error("ReadCosts accepted nu/nv")
 	}
 }
