@@ -29,8 +29,8 @@ transformation [679]. Crouse (2016) could not be obtained and is a "see also".)
 
 ## Non-goals
 
-- Rectangular or k-cardinality ranking in `klsap`. Crouse (2016) gives it, and
-  it can come later. `klsap` stays square.
+- Rectangular or k-cardinality ranking in `klsap`. It can come later (Crouse
+  (2016) is a candidate source, not yet checked). `klsap` stays square.
 - Rectangular `lbap`, `qap`, or semi-assignment.
 - Dell'Amico and Martello's specialized k-cardinality codes (book §5.4.2, [222],
   [224]). The transformation below is the book's alternative.
