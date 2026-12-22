@@ -1,5 +1,13 @@
 # ap: Change Log
 
+## v0.10.0 (unreleased)
+
+Added:
+
+* #92: `ap.DualPrices` has a field `W`, the price of the cardinality
+  constraint. The test oracle and instance generators cover rectangular
+  problems (`bruteforce.MinSumK`, `instances.DenseRect`, `instances.SparseRect`).
+
 ## v0.9.0
 
 Changed:

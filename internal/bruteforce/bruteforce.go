@@ -21,6 +21,41 @@ func MinMax(c [][]int64, ok [][]bool) (best int64, feasible bool) {
 	return search(c, ok, func(acc, cost int64) int64 { return max(acc, cost) })
 }
 
+// MinSumK returns the least total cost of k pairs in distinct rows and
+// distinct columns of the rectangular cost matrix c, using only allowed edges.
+// feasible is false if no such k pairs exist.
+func MinSumK(c [][]int64, ok [][]bool, k int) (best int64, feasible bool) {
+	if len(c) == 0 {
+		return 0, k == 0
+	}
+	used := make([]bool, len(c[0]))
+
+	var rec func(i, left int, acc int64)
+	rec = func(i, left int, acc int64) {
+		if left == 0 {
+			if !feasible || acc < best {
+				best, feasible = acc, true
+			}
+			return
+		}
+		if len(c)-i < left {
+			return
+		}
+		rec(i+1, left, acc) // Skip row i.
+		for j := range c[i] {
+			if used[j] || (ok != nil && !ok[i][j]) {
+				continue
+			}
+			used[j] = true
+			rec(i+1, left-1, acc+c[i][j])
+			used[j] = false
+		}
+	}
+
+	rec(0, k, 0)
+	return best, feasible
+}
+
 // MaxMatching returns the size of a maximum matching in the bipartite graph
 // with len(ok) rows and len(ok[0]) columns, where row i and column j are
 // adjacent if ok[i][j] is true.
