@@ -122,9 +122,10 @@ func BenchmarkRectSparse(b *testing.B) {
 // c: m − k dummy rows and n − k dummy columns, joined to every real element
 // at cost 0 and to each other at a prohibitive cost. Each dummy row then takes
 // a real column, and each dummy column a real row, which leaves exactly k real
-// pairs. It is the baseline for the native solve. Book §5.4.2 says that
-// Volgenant (reference [679]) solves the problem by a transformation into a
-// standard LSAP; whether this is his transformation is unchecked.
+// pairs. It is the baseline for the native solve. It is not Volgenant's
+// transformation ([679] §2), which gives a rectangular m′×(n′ + m′ − k)
+// problem, m′ ≤ n′ the smaller and larger sides, that v0.9.0 can't solve, but
+// a square form that it can.
 //
 // The prohibitive cost is P = (n + m)·(maxC + 1), with costs in [0, maxC]: an
 // assignment that uses it costs at least P, and one that doesn't at most

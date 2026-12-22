@@ -46,43 +46,42 @@ import (
 // Departure from the source: APC solves square problems only. Here the kernel
 // has n rows and cols ≥ n columns, and assigns every row, which solves the
 // rectangular LSAP of book §5.4.4 without the m − n dummy rows of zeros that
-// the book uses to make it square. Book §5.4.4 cites rectangular algorithms,
-// among them Bijsterbosch and Volgenant's (reference [99]), and Crouse (2016)
-// is on implementing them (see doc.go). This kernel ports neither, but
-// follows the argument in solve's comment: Lawler's algorithm solves an
-// n×cols problem unchanged, provided every free column has the same price, 0.
-// A square problem is initialized and solved exactly as before. A rectangular
-// one starts from initializeRect, and after a fix that frees a column with a
-// price other than 0, re-solves from scratch (see restart).
+// the book uses to make it square. The design is that of Volgenant's
+// rectangular LAPJV, RJV (book reference [677]), as Bijsterbosch and
+// Volgenant (reference [99] §2) describe it: no column reduction, which would
+// not give an equivalent problem, Augmenting_row_reduction from v = 0, and
+// then augmentation, keeping every free column at price 0 and the others at
+// most 0. Lawler's algorithm solves an n×cols problem unchanged under that
+// rule; see solve's comment. Crouse (2016) and SciPy use the same rule (see
+// doc.go). A square problem is initialized and solved exactly as before. A
+// rectangular one starts from initializeRect, and after a fix that frees a
+// column with a price other than 0, re-solves from scratch (see restart).
 //
 // Departure from the source: the kernel can solve the k-cardinality LSAP
 // (book §5.4.2), which asks for exactly k < s = min(n, m) pairs of an n×m
-// problem, by transforming it into a rectangular LSAP. Book §5.4.2 says that
-// Volgenant (reference [679]) solves the problem by a transformation into a
-// standard LSAP, and that Bijsterbosch and Volgenant (reference [99]) propose
-// transformations into equivalent rectangular LSAPs; see doc.go. Neither
-// paper has been checked, so nothing here is taken from them: the one-sided
-// form below, with δ and a pooled column, and its proof, are ours.
+// problem, by Volgenant's transformation into a rectangular LSAP (reference
+// [679] §2). The kernel's rows are the smaller side, s of them, all assigned,
+// and s − k dummy columns are joined to every row. [679] gives the dummies
+// cost 0 after shifting every real cost to be positive; here they cost
+// δ = min(0, minC − 1), below every real cost, which is the same up to that
+// shift. At most s − k rows go to dummies, so at least k real pairs form, and
+// with more than k some dummy is free, and moving a real pair's row to it
+// changes the cost by δ − c < 0. So an optimal solution has exactly k real
+// pairs, which form an optimal k-cardinality solution; this is the proof of
+// [679] §2.
 //
-// Add L − k dummy columns, L = max(n, m), to the smaller side, each joined to
-// every element of the larger side at cost δ = min(0, minC − 1), below every
-// real cost. The kernel's rows are then the larger side, all L of them
-// assigned. At most L − k of them go to dummies, so at least k real pairs
-// form. At most k do too: the least cost f(j) of j real pairs is convex in j,
-// as the cost of a min-cost flow is in the flow, so f(j) − f(k) ≥
-// (j − k)·(f(1) − f(0)) ≥ (j − k)·minC > (j − k)·δ for j > k, and a solution
-// with j > k real pairs, which uses j − k fewer dummies, costs more than one
-// with k. So an optimal solution fills every dummy, and its real pairs are an
-// optimal k-cardinality solution.
-//
-// The dummies are interchangeable, so they are one pooled column, the last,
-// with capacity L − k and one price, like a column with demand L − k in the
-// semi-assignment problem of book §5.4.3; its handling here is ours too. Each
-// cost row stores δ in it. While the pool has spare capacity it is a free
-// column, so path stops on reaching it, and it keeps the free price 0. Once
-// full, it acts as an assigned column, and when path labels it, every row in
-// the pool joins the tree at once, since each has reduced cost 0 on its pool
-// edge.
+// [679] §2 also aggregates the dummies into one column with demand s − k,
+// which makes the problem a semi-assignment problem (book §5.4.3), and notes
+// that Kennington and Wang (book reference [432]) adapted Jonker and
+// Volgenant's algorithm to that problem. Here too the dummies are one pooled
+// column, the last, with capacity s − k and one price. [432] hasn't been
+// checked, so path's handling of the pool is not taken from it. Each cost row
+// stores δ in it. While the pool has spare capacity it
+// is a free column, so path stops on reaching it, and it keeps the free price
+// 0. Once full, it acts as an assigned column, and when path labels it, every
+// row in the pool joins the tree at once, since each has reduced cost 0 on
+// its pool edge. The start is Bijsterbosch and Volgenant's ([99] §3; see
+// poolStart).
 type dense[T ap.Integer] struct {
 	m    T   // Cost of a removed edge; every real cost is below m
 	maxT T   // Largest value of T, cached for path
@@ -124,7 +123,7 @@ type dense[T ap.Integer] struct {
 // or its transpose if transpose is true, which it copies, and initializes it.
 // If capacity is 0, there is no pool, and the kernel's rows must be no more
 // than its columns. Otherwise the kernel has a pool column of that capacity,
-// for a k-cardinality problem with capacity = L − k (see dense), and the
+// for a k-cardinality problem with capacity = s − k (see dense), and the
 // caller must have checked that minC − 1 is above the smallest value of T. It
 // reuses a's memory where it can, and never writes to cost rows shared with
 // another kernel. It returns an error, without changing a, if a cost is the
@@ -151,8 +150,8 @@ func (a *dense[T]) reset(costs [][]T, transpose bool, capacity int) error {
 
 	maxT := intmath.MaxOf[T]()
 	// With a pool, M needs no change: an assignment that uses M has at least
-	// k real pairs, so it costs at least M + (k−1)·minC + (L−k)·δ, more than
-	// the k·maxC + (L−k)·δ of any assignment without M, since M ≥
+	// k real pairs, so it costs at least M + (k−1)·minC + (s−k)·δ, more than
+	// the k·maxC + (s−k)·δ of any assignment without M, since M ≥
 	// k·(maxC − minC) + maxC + 1 for k ≤ pairs.
 	m, ok := bigM(pairs, minC, maxC)
 	if !ok || m == maxT || minC == intmath.MinOf[T]() {
@@ -287,9 +286,9 @@ func abs[T ap.Integer](x T) T {
 // rechecks it. The only bound that counts terms is the objective's,
 // which sums one cost per real pair: at most min(n, m) of them for an n×m
 // problem, whichever side is larger, and whether or not there is a pool. So
-// sumFits uses min(n, m). With a pool, a0 includes |δ|, and rowReduction
-// checks each u[i] = δ against b, so the bounds above hold for the pool's
-// edges too.
+// sumFits uses min(n, m). With a pool, a0 includes |δ|, and poolStart checks
+// each price it sets, v_p included, against b, so the bounds above hold for
+// the pool's edges too.
 func (a *dense[T]) margin() T {
 	bigA := a.a0
 	if a.removed {
@@ -415,9 +414,9 @@ func (a *dense[T]) cost() T {
 // (u[i] + v_p − δ) + v[j] + (δ − v_p) = u[i] + v[j] ≤ a[i][j], the kernel's
 // own. A row in the pool has u[i] + v_p = δ, so its price is 0, and any other
 // has u[i] + v_p ≤ δ, so its price is at most 0. The pool is full, so the
-// kernel's dual objective is Σu + Σv + (L − k)·v_p, which is the kernel's
+// kernel's dual objective is Σu + Σv + (s − k)·v_p, which is the kernel's
 // cost, and the reported one is Σ(u + v_p − δ) + Σv + k·(δ − v_p), which is
-// that minus (L − k)·δ, the cost of the real pairs. None of these overflows:
+// that minus (s − k)·δ, the cost of the real pairs. None of these overflows:
 // u[i], v_p and v[j] lie in the margin, and |δ| ≤ a0.
 func (a *dense[T]) dualPrices() (u, v []T, w T) {
 	if a.pool < 0 {
@@ -569,23 +568,20 @@ func (a *dense[T]) remove(i, j int) {
 // other row has its smallest available cost as u[i], so the prices are
 // feasible; and every required edge has reduced cost 0. Unlike initializeRect,
 // it skips Augmenting_row_reduction, which knows nothing of required edges.
-// It empties the pool, if any, so that rowReduction refills it from scratch.
+// With a pool, it empties the pool and starts from poolStart instead, which
+// sets v_p ≤ 0 and the rows' prices so that they stay feasible (see there).
 func (a *dense[T]) restart() {
-	for j := range a.cols {
-		a.v[j], a.fBar[j] = 0, -1
-	}
-	for i := range a.n {
-		if a.pool >= 0 && a.f[i] == a.pool {
-			a.poolFree++
-		}
-		a.u[i], a.f[i] = 0, -1
-	}
+	a.clear()
 	for i, j := range a.fixCol {
 		if j >= 0 {
 			a.f[i], a.fBar[j], a.u[i] = j, i, a.a[i][j]
 		}
 	}
-	a.rowReduction()
+	if a.pool >= 0 {
+		a.poolStart()
+	} else {
+		a.rowReduction()
+	}
 	a.cold = false
 }
 

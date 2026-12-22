@@ -18,9 +18,9 @@ package lsap
 //
 // With a pool (see dense), the pool is a free column while it has spare
 // capacity, and path ends on reaching it, so its price stays 0. Once it is
-// full, it is an assigned column, whose price can fall. Rows leave it only by
-// augmenting through it, which keeps it full, or by require, which restarts
-// if its price is no longer 0.
+// full, it is an assigned column, whose price can fall; poolStart may start
+// it full at a price below 0. Rows leave it only by augmenting through it,
+// which keeps it full, or by require, which restarts if its price is not 0.
 func (a *dense[T]) solve() {
 	for i := 0; i < a.n; i++ {
 		if a.f[i] < 0 {
@@ -52,15 +52,14 @@ func (a *dense[T]) solve() {
 // As a departure from the source, the last column may be the pool (see
 // dense). If it has spare capacity, path returns it as it would a free
 // column. Otherwise labelling it labels every row in the pool, each at reduced
-// cost 0 on its pool edge, so several rows can join lr at once. path scans
-// every row in lr before the next dual update, so it tracks the next one to
-// scan. Without a pool, one row joins at a time, and the order is the
-// source's.
+// cost 0 on its pool edge, so several rows join lr at once. The top of the
+// loop scans only the last row of lr, as the source does, so path scans the
+// others at once, in the cold helper scanRow, which keeps the loop that every
+// square problem runs in the source's shape.
 func (a *dense[T]) path(i int) int {
 	// Vector of labelled rows. It has at most n entries, so it fits in p, which
 	// nothing needs after initialize.
 	lr := append(a.p[:0], i)
-	next := 0 // lr[next:] are labelled rows not yet scanned
 	a.uc = resize(a.uc, a.cols)
 	uc := a.uc        // uc[j] = true if column j is unlabelled
 	fixed := a.fixRow // fixed[j] ≥ 0 if column j is required; nil if none is
@@ -76,21 +75,19 @@ func (a *dense[T]) path(i int) int {
 	}
 
 	for {
-		for ; next < len(lr); next++ {
-			r := lr[next]
+		r := lr[len(lr)-1]
 
-			// Locals: otherwise the loop reloads each through a, and its
-			// speed is layout-sensitive.
-			ar, ur, v, pi, c := a.a[r], a.u[r], a.v, a.pi, a.c
-			for j := range uc {
-				if !uc[j] {
-					continue
-				}
-				val := ar[j] - ur - v[j]
-				if val < pi[j] {
-					pi[j] = val
-					c[j] = r
-				}
+		// Locals: otherwise the loop reloads each through a, and its speed
+		// is layout-sensitive.
+		ar, ur, v, pi, c := a.a[r], a.u[r], a.v, a.pi, a.c
+		for j := range uc {
+			if !uc[j] {
+				continue
+			}
+			val := ar[j] - ur - v[j]
+			if val < pi[j] {
+				pi[j] = val
+				c[j] = r
 			}
 		}
 
@@ -161,10 +158,15 @@ func (a *dense[T]) path(i int) int {
 				return j
 			}
 			uc[j] = false
+			first := len(lr)
 			for h, fh := range a.f {
 				if fh == j {
 					lr = append(lr, h)
 				}
+			}
+			// The top of the loop scans the last row; scan the others now.
+			for _, r := range lr[first : len(lr)-1] {
+				a.scanRow(r, uc)
 			}
 		case a.fBar[j] >= 0:
 			lr = append(lr, a.fBar[j])
@@ -198,6 +200,22 @@ func (a *dense[T]) increase(i, j int) {
 
 		if l == i {
 			break
+		}
+	}
+}
+
+// scanRow scans labelled row r, as the top of path's loop does, for each
+// pooled row but the last when path labels the pool.
+func (a *dense[T]) scanRow(r int, uc []bool) {
+	ar, ur, v, pi, c := a.a[r], a.u[r], a.v, a.pi, a.c
+	for j := range uc {
+		if !uc[j] {
+			continue
+		}
+		val := ar[j] - ur - v[j]
+		if val < pi[j] {
+			pi[j] = val
+			c[j] = r
 		}
 	}
 }

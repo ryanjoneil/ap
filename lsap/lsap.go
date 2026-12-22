@@ -235,8 +235,8 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 }
 
 // SetCardinality asks for exactly k pairs. The default, and k < 1, mean
-// min(nU, nV). Like Reset, it drops fixes and the current solution, since a
-// change of k can change which side the kernel assigns fully.
+// min(nU, nV). Like Reset, it drops fixes and the current solution, since the
+// solver rebuilds its kernel for the new k.
 //
 // SetCardinality returns an error, and leaves the solver as it was, if
 // k > min(nU, nV), or if k < min(nU, nV) and minC − 1 is the smallest value
@@ -255,15 +255,9 @@ func (a *LSAP[T]) SetCardinality(k int) error {
 		return fmt.Errorf("lsap: cardinality %d is larger than min(%d, %d)", k, a.nU, a.nV)
 	}
 
-	// The kernel's rows are the side that is fully assigned: the smaller side
-	// for k = s, and the larger for k < s, as the pool then takes L − k of
-	// its elements (see dense). p is in the current kernel's orientation, so
-	// the new kernel transposes it if the orientation changes.
-	transposed := a.nU > a.nV
-	if k < s {
-		transposed = a.nU < a.nV
-	}
-	flip := transposed != a.transposed
+	// The kernel's rows are the smaller side for every k, so the orientation
+	// doesn't change, and p, the problem in kernel orientation, needs no
+	// transposing. For k < s the pool takes s − k of the rows (see dense).
 	p := a.k.original()
 
 	capacity := 0
@@ -271,32 +265,24 @@ func (a *LSAP[T]) SetCardinality(k int) error {
 		if minC, ok := p.minCost(); ok && minC-1 == intmath.MinOf[T]() {
 			return fmt.Errorf("lsap: cost %d is too small for %T with cardinality %d", minC, minC, k)
 		}
-		capacity = max(a.nU, a.nV) - k
+		capacity = s - k
 	}
 
 	var next kernel[T]
 	if p.dense == nil {
-		rows, cols, edges := p.rows, p.cols, p.edges
-		if flip {
-			rows, cols = cols, rows
-			edges = make([]ap.Edge[T], len(p.edges))
-			for i, e := range p.edges {
-				edges[i] = ap.Edge[T]{U: e.V, V: e.U, Cost: e.Cost}
-			}
-		}
-		sp, err := newSparse(rows, cols, edges, capacity)
+		sp, err := newSparse(p.rows, p.cols, p.edges, capacity)
 		if err != nil {
 			return err
 		}
 		next = sp
 	} else {
 		d := new(dense[T])
-		if err := d.reset(p.dense, flip, capacity); err != nil {
+		if err := d.reset(p.dense, false, capacity); err != nil {
 			return err
 		}
 		next = d
 	}
-	a.k, a.card, a.transposed = next, k, transposed
+	a.k, a.card = next, k
 	return nil
 }
 
