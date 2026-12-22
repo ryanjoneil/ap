@@ -82,28 +82,31 @@ class CostProblem:
     `cost` is the matrix if `edges` is None, and otherwise one cost per edge.
     """
 
-    n: int
+    shape: tuple[int, int]
     cost: NDArray[np.int64]
     edges: Edges | None
 
     def encode(self) -> bytes:
         """Encode the problem in the binaries' input format."""
         if self.edges is None:
-            return _encode(_DENSE_COSTS, (self.n, self.n), 0, self.cost)
+            return _encode(_DENSE_COSTS, self.shape, 0, self.cost)
         e = self.edges
-        return _encode(_SPARSE_COSTS, (self.n, self.n), len(e.u), e.u, e.v, self.cost)
+        return _encode(_SPARSE_COSTS, self.shape, len(e.u), e.u, e.v, self.cost)
 
     def reduced_costs(
-        self, u: NDArray[np.int64], v: NDArray[np.int64]
+        self, u: NDArray[np.int64], v: NDArray[np.int64], w: int = 0
     ) -> NDArray[np.int64]:
-        """Return cost - u - v for every entry or edge."""
+        """Return cost - u - v - w for every entry or edge."""
         if self.edges is None:
-            return self.cost - u[:, None] - v
-        return self.cost - u[self.edges.u] - v[self.edges.v]
+            return self.cost - u[:, None] - v - w
+        return self.cost - u[self.edges.u] - v[self.edges.v] - w
 
 
-def to_costs(problem: Any, scale: float | None) -> CostProblem:
-    """Validate an LSAP, k-best LSAP or LBAP instance and scale its costs."""
+def to_costs(problem: Any, scale: float | None, *, square: bool = True) -> CostProblem:
+    """Validate an LSAP, k-best LSAP or LBAP instance and scale its costs.
+
+    Only `lsap` passes square=False, to accept rectangular problems.
+    """
     edges = to_edges(problem)
     if edges is None:
         costs = to_dense(problem)
@@ -112,9 +115,9 @@ def to_costs(problem: Any, scale: float | None) -> CostProblem:
         raise InvalidProblemError("edges need costs for this problem")
     else:
         costs, shape = edges.cost, edges.shape
-    if shape[0] != shape[1]:
+    if square and shape[0] != shape[1]:
         raise InvalidProblemError(f"costs must be square, not {shape[0]}x{shape[1]}")
-    return CostProblem(shape[0], _costs(costs, scale), edges)
+    return CostProblem((shape[0], shape[1]), _costs(costs, scale), edges)
 
 
 def encode_graph(graph: Any) -> bytes:

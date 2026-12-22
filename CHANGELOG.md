@@ -28,7 +28,10 @@ Added:
 * #100: The `lsap` command accepts rectangular cost matrices and sparse
   `{"nu", "nv", "edges"}` input, and has a flag `-k` for the number of pairs.
   Answers that aren't a full square assignment have a `"matching"` in place
-  of a `"permutation"`, and `-dual` adds `"w"` when it isn't 0.
+  of a `"permutation"`, and `-dual` adds `"w"` when it isn't 0. In `apsolve`,
+  `lsap` accepts rectangular costs and `k=`; its result has `matching` and
+  `w`, and `permutation` is None unless the problem is square and fully
+  matched.
 
 ## v0.9.0
 
