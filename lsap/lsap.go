@@ -8,43 +8,58 @@ import (
 )
 
 // LSAP is a linear sum assignment problem solver. Create one with [New] for a
-// complete cost matrix, or with [NewSparse] for a sparse edge list.
+// complete cost matrix, or with [NewSparse] for a sparse edge list. A dense
+// cost matrix may be rectangular, n×m: then the solver assigns min(n, m)
+// pairs, and Match reports them.
 //
 // One can fix edges, forbidding or requiring them with Fix, before or after
-// calling Assign. After a call to Assign, the next one re-optimizes
+// solving with Assign or Match. After a solve, the next one re-optimizes
 // incrementally from the current solution. Copy duplicates a solver,
 // including its current solution, for use in tree search.
 //
 // The results reported by Cost, DualPrices and ReducedCost are meaningful
-// only after a successful call to Assign. They are undefined before any call
-// to Assign, and after a call to Assign that returns an error. After Assign
-// returns [ap.ErrOverflow], the solver can't solve again, and neither can
-// copies made from it afterwards; see Assign.
+// only after a successful solve. They are undefined before any solve, and
+// after a solve that returns an error. After a solve returns
+// [ap.ErrOverflow], the solver can't solve again, and neither can copies made
+// from it afterwards; see Assign.
 //
 // An LSAP is not safe for concurrent use, with one exception: several
 // goroutines may call Copy on the same solver at once, so that a solved parent
 // can seed parallel work. No other method may run concurrently with any
 // method, including Copy, on the same solver.
-type LSAP[T ap.Integer] struct{ k kernel[T] }
+type LSAP[T ap.Integer] struct {
+	k          kernel[T]
+	nU, nV     int  // Rows and columns of the caller's problem
+	card       int  // Number of pairs requested
+	transposed bool // True if the kernel's rows are the caller's columns
+}
 
-// kernel is a solver implementation behind an LSAP.
+// kernel is a solver implementation behind an LSAP. Its rows are the side
+// that must be fully assigned, and every index it takes or returns is a
+// kernel index: LSAP maps them to and from the caller's.
 type kernel[T ap.Integer] interface {
-	assign() (ap.Permutation, error)
+	// assign solves, and returns a fresh slice with the column assigned to
+	// each kernel row.
+	assign() ([]int, error)
 	cost() T
-	dualPrices() ap.DualPrices[T]
-	reducedCost(u, v int) (T, bool)
-	fix(u, v int, value bool)
+	// dualPrices returns fresh slices of the row and column prices, and W.
+	dualPrices() (u, v []T, w T)
+	reducedCost(i, j int) (T, bool)
+	fix(i, j int, value bool)
 	copy() kernel[T]
 }
 
-// New returns a solver for the square cost matrix costs, where costs[u][v] is
+// New returns a solver for the n×m cost matrix costs, where costs[u][v] is
 // the cost of assigning u ∈ U to v ∈ V. New copies costs, so later changes to
-// costs don't affect the solver, and the solver never modifies costs.
+// costs don't affect the solver, and the solver never modifies costs. A
+// square matrix gives a solver for the assignment problem; a rectangular one
+// gives a solver that assigns every element of the smaller side, s = min(n, m)
+// pairs, at least cost.
 //
-// New returns an error if costs is empty, ragged or not square, or if its
-// costs are too wide for T. Forbidden edges are given the cost
+// New returns an error if costs is empty, has no columns or is ragged, or if
+// its costs are too wide for T. Forbidden edges are given the cost
 //
-//	M = n·(maxC − minC) + maxC + 1
+//	M = s·(maxC − minC) + maxC + 1
 //
 // where minC and maxC are the smallest and largest costs. New requires that
 // no cost is the smallest value of T, and that M is less than the largest
@@ -66,7 +81,7 @@ func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
 	return a, nil
 }
 
-// Reset replaces the problem with the square cost matrix costs, as if the solver
+// Reset replaces the problem with the cost matrix costs, as if the solver
 // had just been returned by New(costs): fixes, the current solution and any
 // overflow are gone. It returns an error for the same costs as [New], and then
 // leaves the solver as it was.
@@ -75,27 +90,29 @@ func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
 // with one solver is faster than calling New for each. A solver created with
 // [NewSparse] becomes a dense one. Copies made earlier are unaffected.
 func (a *LSAP[T]) Reset(costs [][]T) error {
-	n := len(costs)
-	if n == 0 {
+	if len(costs) == 0 || len(costs[0]) == 0 {
 		return errors.New("lsap: empty cost matrix")
 	}
+	nU, nV := len(costs), len(costs[0])
 	for u, row := range costs {
-		if len(row) != n {
+		if len(row) != nV {
 			return fmt.Errorf(
-				"lsap: cost matrix not square: row %d has %d costs; want %d",
-				u, len(row), n,
+				"lsap: cost matrix is ragged: row %d has %d costs; want %d",
+				u, len(row), nV,
 			)
 		}
 	}
 
+	// The kernel's rows are the smaller side, which is fully assigned.
+	transposed := nU > nV
 	d, ok := a.k.(*dense[T])
 	if !ok {
 		d = new(dense[T])
 	}
-	if err := d.reset(costs); err != nil {
+	if err := d.reset(costs, transposed); err != nil {
 		return err
 	}
-	a.k = d
+	*a = LSAP[T]{k: d, nU: nU, nV: nV, card: min(nU, nV), transposed: transposed}
 	return nil
 }
 
@@ -121,11 +138,13 @@ func NewSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*LSAP[T], error) {
 	if err != nil {
 		return nil, err
 	}
-	return &LSAP[T]{k: s}, nil
+	return &LSAP[T]{k: s, nU: n, nV: n, card: n}, nil
 }
 
 // Assign returns an optimal assignment that contains every required edge. It
-// returns [ap.ErrInfeasible] if the fixes conflict (see [LSAP.Fix]), or if
+// is for square problems that assign every row: for any other problem it
+// returns [ap.ErrInfeasible] without solving, and the caller uses [LSAP.Match].
+// It returns ap.ErrInfeasible if the fixes conflict (see [LSAP.Fix]), or if
 // forbidden edges, required edges, or edges missing from a sparse solver
 // leave no feasible assignment. A forbidden or missing edge never appears in
 // the returned assignment.
@@ -137,26 +156,53 @@ func NewSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*LSAP[T], error) {
 // no feasible assignment, and proving that would overflow T, Assign may
 // return ap.ErrOverflow instead of ap.ErrInfeasible.
 func (a *LSAP[T]) Assign() (ap.Permutation, error) {
+	if a.nU != a.nV || a.card != a.nU {
+		return nil, ap.ErrInfeasible
+	}
 	return a.k.assign()
 }
 
-// Cost returns the total cost of the assignment returned by Assign. It is
-// meaningful only after a successful call to Assign, and undefined before any
-// call to Assign or after a call to Assign that returns an error.
+// Match solves, and returns m with m[u] = the column assigned to row u, or −1
+// if row u is unassigned. It works for every problem, and for a square one it
+// returns what Assign does. It returns [ap.ErrInfeasible] and
+// [ap.ErrOverflow] as Assign does.
+func (a *LSAP[T]) Match() ([]int, error) {
+	f, err := a.k.assign()
+	if err != nil || !a.transposed {
+		return f, err
+	}
+	m := make([]int, a.nU)
+	for u := range m {
+		m[u] = -1
+	}
+	for v, u := range f {
+		m[u] = v
+	}
+	return m, nil
+}
+
+// Cost returns the total cost of the assignment returned by Assign or Match.
+// It is meaningful only after a successful solve, and undefined before any
+// solve or after a solve that returns an error.
 func (a *LSAP[T]) Cost() T {
 	return a.k.cost()
 }
 
 // DualPrices returns the dual prices associated with the assignment
 // constraints of the U and V sets, which satisfy complementary slackness with
-// the assignment returned by Assign. They are meaningful only after a
-// successful call to Assign, and undefined before any call to Assign or after
-// a call to Assign that returns an error. Edges that share a row or column
-// with a required edge may have negative reduced cost, so the prices are dual
-// feasible on the remaining edges only; ReducedCost reports those edges as
-// unavailable.
+// the assignment returned by Assign or Match. In a rectangular problem the
+// larger side's constraints are inequalities (≤ 1), so its prices are at most
+// 0, and 0 on every unassigned element. They are meaningful only after a
+// successful solve, and undefined before any solve or after a solve that
+// returns an error. Edges that share a row or column with a required edge may
+// have negative reduced cost, so the prices are dual feasible on the remaining
+// edges only; ReducedCost reports those edges as unavailable.
 func (a *LSAP[T]) DualPrices() ap.DualPrices[T] {
-	return a.k.dualPrices()
+	u, v, w := a.k.dualPrices()
+	if a.transposed {
+		u, v = v, u
+	}
+	return ap.DualPrices[T]{U: u, V: v, W: w}
 }
 
 // ReducedCost returns the reduced cost of edge (u, v), and false if the edge
@@ -164,9 +210,9 @@ func (a *LSAP[T]) DualPrices() ap.DualPrices[T] {
 // or column with a required edge other than itself. The reduced cost of a
 // required edge is 0. The reduced cost of an edge outside the assignment is a
 // lower bound on the additional cost of forcing that edge into the
-// assignment. The reduced cost is meaningful only after a successful call to
-// Assign, and undefined before any call to Assign or after a call to Assign
-// that returns an error. The ok result is always valid.
+// assignment. The reduced cost is meaningful only after a successful solve,
+// and undefined before any solve or after a solve that returns an error. The
+// ok result is always valid.
 //
 // For example, given some valid primal bound p, an edge (u,v) cannot be part
 // of an assignment better than p if:
@@ -175,10 +221,13 @@ func (a *LSAP[T]) DualPrices() ap.DualPrices[T] {
 //	    a.Fix(u, v, false)
 //	}
 func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
+	if a.transposed {
+		u, v = v, u
+	}
 	return a.k.reducedCost(u, v)
 }
 
-// Fix forbids edge (u, v) in every later call to Assign if value is false,
+// Fix forbids edge (u, v) in every later solve if value is false,
 // and requires it if value is true. It is a no-op if the edge is out of range
 // or already fixed to the same value, and Fix(u, v, false) is a no-op if the
 // edge is missing from a sparse solver.
@@ -186,15 +235,15 @@ func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
 // Every other edge in the row or column of a required edge reads as
 // forbidden: ReducedCost returns false for it, and it never appears in an
 // assignment. Requiring an edge that is already assigned keeps the current
-// solution, so the next Assign doesn't re-solve. Otherwise Fix assigns u to
-// v, unassigning u's old column and v's old row, and the next Assign
+// solution, so the next solve doesn't re-solve. Otherwise Fix assigns u to
+// v, unassigning u's old column and v's old row, and the next solve
 // re-optimizes those, as it does after forbidding an assigned edge. Requiring
 // an edge copies no cost rows and runs in O(n) time. It sets the dual price of
-// row u, so, as with any other dual price, it can make Assign return
+// row u, so, as with any other dual price, it can make a solve return
 // [ap.ErrOverflow] if that price would leave the range in which solving is
 // safe for T.
 //
-// Fixes that conflict make every later call to Assign return
+// Fixes that conflict make every later solve return
 // [ap.ErrInfeasible]: requiring a forbidden or missing edge, fixing an edge
 // both ways in either order, or requiring two edges that share a row or a
 // column. There is no way to unfix an edge, so a caller that may need to back
@@ -203,8 +252,14 @@ func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
 // For a solver created with New, the initial optimization runs in O(n³) time,
 // after which one can fix edges of the resulting assignment and re-solve in
 // O(n²) time per unassigned row. For a solver created with NewSparse with m
-// edges, these are O(n·m·log m) and O(m·log m) time.
+// edges, these are O(n·m·log m) and O(m·log m) time. For an s×L or L×s
+// rectangular solver created with New, s ≤ L, they are O(s²·L) and O(s·L),
+// except that a Fix that leaves an element of the larger side unassigned with
+// a dual price other than 0 makes the next solve start again from scratch.
 func (a *LSAP[T]) Fix(u, v int, value bool) {
+	if a.transposed {
+		u, v = v, u
+	}
 	a.k.fix(u, v, value)
 }
 
@@ -215,5 +270,7 @@ func (a *LSAP[T]) Fix(u, v int, value bool) {
 // goroutines. No other method may run concurrently with anything on that
 // solver, including Copy.
 func (a *LSAP[T]) Copy() *LSAP[T] {
-	return &LSAP[T]{k: a.k.copy()}
+	c := *a
+	c.k = a.k.copy()
+	return &c
 }

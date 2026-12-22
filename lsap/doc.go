@@ -9,6 +9,12 @@
 // graph, while c is the cost matrix for those edges. The constraints specify
 // that each row (u ∈ U) is assigned to one column (v ∈ V) and vice versa.
 //
+// The dense solver also solves the rectangular problem, where c is n×m with
+// n ≠ m (book §5.4.4): it assigns every element of the smaller side, so that
+// the constraints of the larger side become ∑ x ≤ 1. Their dual prices are
+// then at most 0, and 0 on every unassigned element. Assign is for square
+// problems; Match reports the pairs of any problem.
+//
 // There are two solvers. [New] builds a dense solver from a complete n×n cost
 // matrix, and [NewSparse] builds a sparse solver from a list of edges, where
 // a missing edge is forbidden. Both support Fix, which forbids or requires an
@@ -58,4 +64,28 @@
 // column-first variant of Basic_preprocessing (§4.1.2, Algorithm 4.1). The book's §4.4.4 and §4.9.1
 // describe the related sparse code LAPJVsp of the same paper, which the
 // sparse solver otherwise doesn't follow.
+//
+// For a rectangular problem, the dense solver doesn't add the dummy rows of
+// zeros with which book §5.4.4 makes the problem square. Its rows are the
+// smaller side, transposing the matrix if needed, and Lawler's algorithm runs
+// on the n×m matrix as it is, keeping the price of every unassigned column at
+// 0, so that the search may end at any of them. It starts from the row
+// reduction of Basic_preprocessing (§4.1.2, Algorithm 4.1), not from Jonker
+// and Volgenant's column reduction, which would give unassigned columns other
+// prices; and it re-solves from scratch after a Fix that leaves a column
+// unassigned at a price other than 0. Book §5.4.4 surveys rectangular
+// algorithms, among them Bijsterbosch and Volgenant's improved version of
+// Volgenant's rectangular adaptation of LAPJV, reference [99] in the book's
+// bibliography:
+//
+//	J. Bijsterbosch and A. Volgenant.
+//	"Solving the rectangular assignment problem and applications."
+//	Annals of Operations Research 181 (2010): 443-462.
+//
+// Implementing rectangular assignment algorithms is the subject of
+//
+//	David F. Crouse.
+//	"On implementing 2D rectangular assignment algorithms."
+//	IEEE Transactions on Aerospace and Electronic Systems 52(4) (2016):
+//	1679-1696. doi:10.1109/TAES.2016.140952.
 package lsap

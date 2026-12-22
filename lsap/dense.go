@@ -41,10 +41,23 @@ import (
 // A dual price outside b sets the sticky overflow flag, and assign returns
 // ap.ErrOverflow. assign sums the objective value with checked additions,
 // unless n·a0 fits in T, when no partial sum can overflow.
+//
+// Departure from the source: APC solves square problems only. Here the kernel
+// has n rows and cols ≥ n columns, and assigns every row, which solves the
+// rectangular LSAP of book §5.4.4 without the m − n dummy rows of zeros that
+// the book uses to make it square. Book §5.4.4 cites rectangular algorithms,
+// among them Bijsterbosch and Volgenant's (reference [99]), and Crouse (2016)
+// is on implementing them (see doc.go). This kernel ports neither, but
+// follows the argument in solve's comment: Lawler's algorithm solves an
+// n×cols problem unchanged, provided every free column has the same price, 0.
+// A square problem is initialized and solved exactly as before. A rectangular
+// one starts from rowReduction, and after a fix that frees a column with a
+// price other than 0, re-solves from scratch (see restart).
 type dense[T ap.Integer] struct {
 	m    T   // Cost of a removed edge; every real cost is below m
 	maxT T   // Largest value of T, cached for path
-	n    int // n of assignment problem
+	n    int // Number of rows, each of which is assigned
+	cols int // Number of columns, at least n
 
 	a0       T    // max |a[i][j]| over the original costs
 	b        T    // Margin: every |u[i]| and |v[j]| is at most b
@@ -52,11 +65,12 @@ type dense[T ap.Integer] struct {
 	overflow bool // True once solving would overflow T; sticky
 	conflict bool // True once the fixes conflict; sticky
 	sumFits  bool // True if n·a0 fits in T, so that no cost sum overflows
+	cold     bool // True once a fix frees a column with v[j] ≠ 0; see restart
 
 	fixCol []int // fixCol[i] = column required for row i, -1 if none; nil if none at all
 	fixRow []int // fixRow[j] = row required for column j, -1 if none; nil if none at all
 
-	a     [][]T         // a[i][j] = cost of assigning row i to column j
+	a     [][]T         // a[i][j] = cost of assigning row i to column j; n×cols
 	owned []atomic.Bool // owned[i] = true if a[i] is not shared with another kernel
 	u     []T           // u[i] = dual price for row i
 	v     []T           // v[j] = dual price for column j
@@ -71,14 +85,21 @@ type dense[T ap.Integer] struct {
 	uc []bool // Scratch space for path; nil until it first runs
 }
 
-// reset makes a the kernel for the square, non-empty cost matrix costs, which it
-// copies, and initializes it. It reuses a's memory where it can, and never
-// writes to cost rows shared with another kernel. It returns an error, without
-// changing a, if a cost is the smallest value of T, or if M doesn't fit below
-// the largest value of T; see New. If initializing would overflow T, reset still
-// succeeds, and assign returns ap.ErrOverflow.
-func (a *dense[T]) reset(costs [][]T) error {
-	n := len(costs)
+// reset makes a the kernel for the non-empty, non-ragged cost matrix costs,
+// or its transpose if transpose is true, which it copies, and initializes it.
+// The kernel's rows must be no more than its columns. It reuses a's memory
+// where it can, and never writes to cost rows shared with another kernel. It
+// returns an error, without changing a, if a cost is the smallest value of T,
+// or if M doesn't fit below the largest value of T; see New. If initializing
+// would overflow T, reset still succeeds, and assign returns ap.ErrOverflow.
+//
+// A square problem is initialized as before (see initialize). A rectangular
+// one starts from row reduction instead (see rowReduction).
+func (a *dense[T]) reset(costs [][]T, transpose bool) error {
+	n, cols := len(costs), len(costs[0])
+	if transpose {
+		n, cols = cols, n
+	}
 
 	minC, maxC := costs[0][0], costs[0][0]
 	for _, row := range costs {
@@ -97,31 +118,45 @@ func (a *dense[T]) reset(costs [][]T) error {
 		)
 	}
 
-	a.m, a.maxT, a.n = m, maxT, n
+	a.m, a.maxT, a.n, a.cols = m, maxT, n, cols
 	a.a0 = max(abs(minC), abs(maxC))
-	a.removed, a.overflow, a.conflict = false, false, false
+	a.removed, a.overflow, a.conflict, a.cold = false, false, false, false
 	a.b = a.margin() // Depends on a0, maxT, removed and m.
 	_, a.sumFits = intmath.MulInt(a.a0, n)
 	a.fixCol, a.fixRow = nil, nil
 	a.z = 0
 
 	a.resizeRows(n)
-	for i, row := range costs {
+	for i := range n {
+		var row []T
 		if a.owned[i].Load() {
-			a.a[i] = append(a.a[i][:0], row...)
+			row = a.a[i][:0]
 		} else {
-			a.a[i] = append([]T(nil), row...)
 			a.owned[i].Store(true)
 		}
+		if transpose {
+			for _, crow := range costs {
+				row = append(row, crow[i])
+			}
+		} else {
+			row = append(row, costs[i]...)
+		}
+		a.a[i] = row
 	}
 
-	a.u, a.v, a.pi = resize(a.u, n), resize(a.v, n), resize(a.pi, n)
-	a.f, a.fBar, a.p, a.c = resize(a.f, n), resize(a.fBar, n), resize(a.p, n), resize(a.c, n)
+	a.u, a.f, a.p = resize(a.u, n), resize(a.f, n), resize(a.p, n)
+	a.v, a.pi, a.fBar, a.c = resize(a.v, cols), resize(a.pi, cols), resize(a.fBar, cols), resize(a.c, cols)
 	for i := range n {
-		a.u[i], a.v[i], a.pi[i] = 0, 0, -1
-		a.f[i], a.fBar[i], a.p[i], a.c[i] = -1, -1, -1, -1
+		a.u[i], a.f[i], a.p[i] = 0, -1, -1
 	}
-	a.initialize()
+	for j := range cols {
+		a.v[j], a.pi[j], a.fBar[j], a.c[j] = 0, -1, -1, -1
+	}
+	if n == cols {
+		a.initialize()
+	} else {
+		a.rowReduction()
+	}
 	return nil
 }
 
@@ -182,6 +217,15 @@ func abs[T ap.Integer](x T) T {
 // a0 ≤ maxT, since no cost is the smallest value of T, and |m| ≤ maxT − 1,
 // since minC < m < maxT. So maxT − A − 1 doesn't overflow, and it is
 // negative only if A = maxT.
+//
+// None of this depends on the number of rows or columns, so the bounds hold
+// as they are for a rectangular problem, n rows by cols > n columns: every
+// bound above is on one cost and one or two dual prices. rowReduction sets
+// each u[i] to a cost and checks it against b, as initialize does; restart
+// sets u[i] = a[i][j] for each required edge, which has |a[i][j]| ≤ a0, and
+// assign rechecks it. The only bound that counts terms is the objective's,
+// which sums one cost per row: n of them, the number of pairs, whichever side
+// is larger. So sumFits uses n.
 func (a *dense[T]) margin() T {
 	bigA := a.a0
 	if a.removed {
@@ -200,7 +244,10 @@ func (a *dense[T]) inMargin(x T) bool {
 
 // bigM returns n·(maxC − minC) + maxC + 1, and false if that overflows T.
 // Any assignment that uses an edge of cost M costs more than any assignment
-// that doesn't, since M + (n−1)·minC > n·maxC.
+// that doesn't, since M + (n−1)·minC > n·maxC. Here n is the number of pairs
+// in an assignment, which for a rectangular problem is the smaller side, s:
+// an assignment of s pairs without M costs at most s·maxC, and one with M at
+// least M + (s−1)·minC.
 //
 // It adds maxC − minC ≥ 0 to maxC + 1 n times, so the partial sums rise to M,
 // and one overflows only if M does. Multiplying first would overflow for some
@@ -221,7 +268,7 @@ func bigM[T ap.Integer](n int, minC, maxC T) (T, bool) {
 // assign rechecks the dual prices against the current margin, solves, and
 // sums the cost of the assignment, with checked additions unless n·a0 fits in
 // T. A sticky overflow takes precedence over conflicting fixes.
-func (a *dense[T]) assign() (ap.Permutation, error) {
+func (a *dense[T]) assign() ([]int, error) {
 	if a.overflow {
 		return nil, ap.ErrOverflow
 	}
@@ -229,11 +276,21 @@ func (a *dense[T]) assign() (ap.Permutation, error) {
 		return nil, ap.ErrInfeasible
 	}
 	a.b = a.margin()
-	for i := 0; i < a.n; i++ {
-		if !a.inMargin(a.u[i]) || !a.inMargin(a.v[i]) {
+	if a.cold {
+		a.restart() // Its row reduction checks u against the new margin.
+	}
+	for _, x := range a.u {
+		if !a.inMargin(x) {
 			a.overflow = true
-			return nil, ap.ErrOverflow
 		}
+	}
+	for _, x := range a.v {
+		if !a.inMargin(x) {
+			a.overflow = true
+		}
+	}
+	if a.overflow {
+		return nil, ap.ErrOverflow
 	}
 	if a.solve(); a.overflow {
 		return nil, ap.ErrOverflow
@@ -262,7 +319,7 @@ func (a *dense[T]) assign() (ap.Permutation, error) {
 	}
 	a.z = z
 
-	p := make(ap.Permutation, a.n)
+	p := make([]int, a.n)
 	copy(p, a.f)
 	return p, nil
 }
@@ -271,16 +328,12 @@ func (a *dense[T]) cost() T {
 	return a.z
 }
 
-func (a *dense[T]) dualPrices() ap.DualPrices[T] {
-	u := make([]T, a.n)
-	v := make([]T, a.n)
-	copy(u, a.u)
-	copy(v, a.v)
-	return ap.DualPrices[T]{U: u, V: v}
+func (a *dense[T]) dualPrices() (u, v []T, w T) {
+	return append([]T(nil), a.u...), append([]T(nil), a.v...), 0
 }
 
 func (a *dense[T]) inRange(i, j int) bool {
-	return i >= 0 && i < a.n && j >= 0 && j < a.n
+	return i >= 0 && i < a.n && j >= 0 && j < a.cols
 }
 
 // blocked reports whether edge (i, j) is unavailable because row i or column
@@ -343,15 +396,18 @@ func (a *dense[T]) require(i, j int) {
 	}
 	if a.fixCol == nil {
 		a.fixCol = make([]int, a.n)
-		a.fixRow = make([]int, a.n)
+		a.fixRow = make([]int, a.cols)
 		for k := range a.fixCol {
 			a.fixCol[k] = -1
+		}
+		for k := range a.fixRow {
 			a.fixRow[k] = -1
 		}
 	}
 
 	if k := a.f[i]; k >= 0 && k != j {
 		a.fBar[k] = -1
+		a.freed(k)
 	}
 	if r := a.fBar[j]; r >= 0 && r != i {
 		a.f[r] = -1
@@ -378,9 +434,45 @@ func (a *dense[T]) remove(i, j int) {
 	if a.f[i] == j {
 		a.f[i] = -1
 		a.fBar[j] = -1
+		a.freed(j)
 	}
 	a.a[i][j] = a.m
 	a.removed = true
+}
+
+// restart clears the dual prices and the assignment, keeping the required
+// edges, and starts again from row reduction. Each required edge (i, j) is
+// reassigned with u[i] = a[i][j], its reduced cost 0 at v[j] = 0. assign calls
+// it after a fix frees a column with a price other than 0, which only happens
+// in a rectangular problem (see freed).
+//
+// This is the design's simple rule for such fixes: re-solve from scratch. It
+// is correct because the solve then starts from the same state as a new
+// problem with the same fixes would, except that required edges are kept.
+func (a *dense[T]) restart() {
+	for j := range a.cols {
+		a.v[j], a.fBar[j] = 0, -1
+	}
+	for i := range a.n {
+		a.u[i], a.f[i] = 0, -1
+	}
+	for i, j := range a.fixCol {
+		if j >= 0 {
+			a.f[i], a.fBar[j], a.u[i] = j, i, a.a[i][j]
+		}
+	}
+	a.rowReduction()
+	a.cold = false
+}
+
+// freed is called when a fix unassigns column j. In a rectangular problem,
+// path needs every unassigned column to have the same price, 0, which it
+// never changes (see solve). If v[j] ≠ 0, freed sets cold, so that assign
+// calls restart. A square problem reassigns column j, so it needs no rule.
+func (a *dense[T]) freed(j int) {
+	if a.n < a.cols && a.v[j] != 0 {
+		a.cold = true
+	}
 }
 
 // copy shares the cost rows between a and the copy, and marks them as not
@@ -403,6 +495,7 @@ func (a *dense[T]) copy() kernel[T] {
 		m:    a.m,
 		maxT: a.maxT,
 		n:    a.n,
+		cols: a.cols,
 
 		a0:       a.a0,
 		b:        a.b,
@@ -410,6 +503,7 @@ func (a *dense[T]) copy() kernel[T] {
 		overflow: a.overflow,
 		conflict: a.conflict,
 		sumFits:  a.sumFits,
+		cold:     a.cold,
 
 		fixCol: fixCol,
 		fixRow: fixRow,

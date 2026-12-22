@@ -307,6 +307,7 @@ func TestNewErrors(t *testing.T) {
 		"sparse k = 0": func() (*klsap.KLSAP[int], error) { return klsap.NewSparse(1, edges, 0) },
 		"empty":        func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{}, 1) },
 		"ragged":       func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{{1, 2}, {3}}, 1) },
+		"not square":   func() (*klsap.KLSAP[int], error) { return klsap.New([][]int{{1, 2}}, 1) },
 		"sparse n = 0": func() (*klsap.KLSAP[int], error) { return klsap.NewSparse(0, edges, 1) },
 		"sparse range": func() (*klsap.KLSAP[int], error) { return klsap.NewSparse(1, []ap.Edge[int]{{U: 1}}, 1) },
 	} {
@@ -318,6 +319,9 @@ func TestNewErrors(t *testing.T) {
 		if !strings.HasPrefix(err.Error(), "klsap: ") {
 			t.Errorf("%s: error %q; want prefix %q", name, err, "klsap: ")
 		}
+	}
+	if _, err := klsap.New([][]int64{{1, 2}}, 1); err == nil || !strings.Contains(err.Error(), "not square") {
+		t.Errorf("1×2: got %v; want a not-square error", err)
 	}
 }
 

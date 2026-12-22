@@ -177,6 +177,45 @@ func (a *dense[T]) augmentingRowReduction() bool {
 	return true
 }
 
+// rowReduction starts a rectangular problem, with fewer rows than columns. It
+// sets each row's dual price u[i] to its smallest cost, and assigns the row to
+// the lowest free column where that cost lies, if any. It expects v to be 0,
+// so the prices are feasible, every column price is 0, and every free column
+// has price 0, as path needs (see solve). It skips required rows and columns,
+// which restart has already assigned. It sets overflow, and stops, if some
+// u[i] is outside the margin.
+//
+// Column reduction, which starts a square problem (see preprocess and
+// initializePhase1), would set a free column's price to its column minimum,
+// so a rectangular problem starts from the row reduction of Basic_preprocessing
+// (book §4.1.2, Algorithm 4.1) instead.
+func (a *dense[T]) rowReduction() {
+	fixRow := a.fixRow // nil if no column is required
+	for i, row := range a.a {
+		if a.fixCol != nil && a.fixCol[i] >= 0 {
+			continue
+		}
+		first := true
+		var ui T
+		for j, cij := range row {
+			if (first || cij < ui) && (fixRow == nil || fixRow[j] < 0) {
+				first, ui = false, cij
+			}
+		}
+		if !a.inMargin(ui) {
+			a.overflow = true
+			return
+		}
+		a.u[i] = ui
+		for j, cij := range row {
+			if cij == ui && a.fBar[j] < 0 && (fixRow == nil || fixRow[j] < 0) {
+				a.f[i], a.fBar[j] = j, i
+				break
+			}
+		}
+	}
+}
+
 // threeEdgePreprocessing finds a partial assignment and feasible dual prices
 // that satisfy complementary slackness. It is three edge preprocessing (book
 // §4.4.4, Algorithm 4.11), as coded in APC by Carpaneto, Martello, and Toth

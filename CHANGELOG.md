@@ -7,6 +7,10 @@ Added:
 * #92: `ap.DualPrices` has a field `W`, the price of the cardinality
   constraint. The test oracle and instance generators cover rectangular
   problems (`bruteforce.MinSumK`, `instances.DenseRect`, `instances.SparseRect`).
+* #94: The dense `lsap` solver accepts rectangular n×m cost matrices, and
+  `Match` returns the column assigned to each row, or −1. `Assign` returns
+  `ap.ErrInfeasible` for a problem that isn't square. `klsap` and the `lsap`
+  CLI still reject non-square matrices.
 
 ## v0.9.0
 

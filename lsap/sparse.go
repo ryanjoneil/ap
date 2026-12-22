@@ -525,7 +525,7 @@ func (a *sparse[T]) basicPreprocessing() {
 // and equals z, exactly when carry = 0: if carry ≥ 1, the total is at least
 // minT + 2^w = maxT + 1, and if carry ≤ −1, at most maxT − 2^w = minT − 1.
 // |carry| ≤ n, so carry can't overflow.
-func (a *sparse[T]) assign() (ap.Permutation, error) {
+func (a *sparse[T]) assign() ([]int, error) {
 	if a.infeasible {
 		return nil, ap.ErrInfeasible
 	}
@@ -574,7 +574,7 @@ func (a *sparse[T]) assign() (ap.Permutation, error) {
 	}
 	a.z = z
 
-	p := make(ap.Permutation, a.n)
+	p := make([]int, a.n)
 	copy(p, a.rowMate)
 	return p, nil
 }
@@ -727,12 +727,8 @@ func (a *sparse[T]) cost() T {
 	return a.z
 }
 
-func (a *sparse[T]) dualPrices() ap.DualPrices[T] {
-	u := make([]T, a.n)
-	v := make([]T, a.n)
-	copy(u, a.u)
-	copy(v, a.v)
-	return ap.DualPrices[T]{U: u, V: v}
+func (a *sparse[T]) dualPrices() (u, v []T, w T) {
+	return append([]T(nil), a.u...), append([]T(nil), a.v...), 0
 }
 
 // live returns the index of edge (i, j), or -1 if it is out of range, missing
