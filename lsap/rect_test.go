@@ -416,3 +416,235 @@ func TestRectReset(t *testing.T) {
 		checkMatch(t, "reset", a, c, nil, min(shape[0], shape[1]))
 	}
 }
+
+// maskEdges returns the edges of c that mask allows, in random order; a nil
+// mask allows every edge.
+func maskEdges(rng *rand.Rand, c [][]int64, mask [][]bool) []ap.Edge[int64] {
+	var edges []ap.Edge[int64]
+	for u, row := range c {
+		for v, cost := range row {
+			if allowed(mask, u, v) {
+				edges = append(edges, ap.Edge[int64]{U: u, V: v, Cost: cost})
+			}
+		}
+	}
+	rng.Shuffle(len(edges), func(i, j int) { edges[i], edges[j] = edges[j], edges[i] })
+	return edges
+}
+
+// newSparseMasked returns a sparse solver for c with the edges forbidden by
+// mask left out of the edge list, unsolved.
+func newSparseMasked(t *testing.T, rng *rand.Rand, c [][]int64, mask [][]bool) *lsap.LSAP[int64] {
+	t.Helper()
+	a, err := lsap.NewSparseRect(len(c), len(c[0]), maskEdges(rng, c, mask))
+	if err != nil {
+		t.Fatalf("%v mask %v: NewSparseRect: %v", c, mask, err)
+	}
+	return a
+}
+
+func TestRectSparse(t *testing.T) {
+	rng := rand.New(rand.NewPCG(96, 1))
+	for range 3000 {
+		c, mask := randomRect(rng)
+		k := min(len(c), len(c[0]))
+		a := newSparseMasked(t, rng, c, mask)
+		checkMatch(t, "before", a, c, mask, k)
+
+		// Forbid about a quarter of the remaining edges, and solve again.
+		for u, row := range mask {
+			for v, ok := range row {
+				if ok && rng.IntN(4) == 0 {
+					a.Fix(u, v, false)
+					mask[u][v] = false
+				}
+			}
+		}
+		checkMatch(t, "after", a, c, mask, k)
+	}
+}
+
+func TestRectSparseFix(t *testing.T) {
+	rng := rand.New(rand.NewPCG(96, 2))
+	for range 2000 {
+		c, mask := randomRect(rng)
+		k := min(len(c), len(c[0]))
+		a := newSparseMasked(t, rng, c, mask)
+		checkMatch(t, "solve", a, c, mask, k)
+		m, err := a.Match()
+		cost, duals := a.Cost(), a.DualPrices()
+
+		b := a.Copy()
+		randomFixes(t, rng, "copy", b, c, cloneMask(mask), 5)
+		if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
+			(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
+			t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
+		}
+
+		randomFixes(t, rng, "original", a, c, mask, 5)
+	}
+}
+
+// TestRectSparseFreedColumn is TestRectFreedColumn for the sparse solver.
+func TestRectSparseFreedColumn(t *testing.T) {
+	c := [][]int64{{0, 5, 9}, {0, 1, 9}}
+	a := newSparseMasked(t, rand.New(rand.NewPCG(96, 3)), c, nil)
+	checkMatch(t, "solve", a, c, nil, 2)
+	mask := fullRectMask(2, 3)
+	mask[0][0] = false
+	a.Fix(0, 0, false)
+	checkMatch(t, "freed", a, c, mask, 2)
+	if a.Cost() != 5 {
+		t.Fatalf("cost %d; want 5", a.Cost())
+	}
+}
+
+// TestRectSparseOverflowInt8 is TestRectOverflowInt8 for the sparse solver,
+// with masked edges left out.
+func TestRectSparseOverflowInt8(t *testing.T) {
+	rng := rand.New(rand.NewPCG(96, 4))
+	var rejected, overflowed, infeasible, solved int
+	for range 2000 {
+		n, m := 1+rng.IntN(4), 1+rng.IntN(4)
+		w := 1 + rng.Int64N(128) // Costs in [−w, w − 1] ⊆ int8.
+		c64 := make([][]int64, n)
+		mask := make([][]bool, n)
+		var edges []ap.Edge[int8]
+		for i := range c64 {
+			c64[i], mask[i] = make([]int64, m), make([]bool, m)
+			for j := range c64[i] {
+				c64[i][j] = rng.Int64N(2*w) - w
+				if mask[i][j] = rng.IntN(5) > 0; mask[i][j] {
+					edges = append(edges, ap.Edge[int8]{U: i, V: j, Cost: int8(c64[i][j])})
+				}
+			}
+		}
+		a, err := lsap.NewSparseRect(n, m, edges)
+		if err != nil {
+			rejected++
+			continue
+		}
+		match, err := a.Match()
+		if errors.Is(err, ap.ErrOverflow) {
+			overflowed++
+			continue
+		}
+		best, feasible := bruteforce.MinSumK(c64, mask, min(n, m))
+		if !feasible {
+			if !errors.Is(err, ap.ErrInfeasible) {
+				t.Fatalf("%v mask %v: %v, %v; want ErrInfeasible", c64, mask, match, err)
+			}
+			infeasible++
+			continue
+		}
+		var sum int64
+		for u, v := range match {
+			if v >= 0 {
+				sum += c64[u][v]
+			}
+		}
+		if err != nil || sum != best || int64(a.Cost()) != best {
+			t.Fatalf("%v mask %v: %v, %v, cost %d; want cost %d", c64, mask, match, err, a.Cost(), best)
+		}
+		solved++
+	}
+	if rejected == 0 || overflowed == 0 || infeasible == 0 || solved == 0 {
+		t.Errorf("rejected %d, overflowed %d, infeasible %d, solved %d; want some of each",
+			rejected, overflowed, infeasible, solved)
+	}
+}
+
+func TestRectSparseIsolated(t *testing.T) {
+	// Column 1 has no edge, but only the 2 rows must be assigned.
+	a, err := lsap.NewSparseRect(2, 3, []ap.Edge[int64]{{U: 0, V: 0, Cost: 4}, {U: 1, V: 0, Cost: 1}, {U: 1, V: 2, Cost: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := a.Match(); err != nil || !slices.Equal(m, []int{0, 2}) || a.Cost() != 11 {
+		t.Errorf("got %v, %v, cost %d; want [0 2], cost 11", m, err, a.Cost())
+	}
+}
+
+func TestRectSparseEmpty(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		nU, nV int
+		edges  []ap.Edge[int64]
+	}{
+		// Row 1 has no edge, and every row must be assigned.
+		{"empty row", 2, 3, []ap.Edge[int64]{{U: 0, V: 0, Cost: 1}, {U: 0, V: 2, Cost: 1}}},
+		// Column 1 has no edge, and every column must be assigned.
+		{"empty column", 3, 2, []ap.Edge[int64]{{U: 0, V: 0, Cost: 1}, {U: 2, V: 0, Cost: 1}}},
+	} {
+		a, err := lsap.NewSparseRect(tc.nU, tc.nV, tc.edges)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if m, err := a.Match(); !errors.Is(err, ap.ErrInfeasible) {
+			t.Errorf("%s: got %v, %v; want ErrInfeasible", tc.name, m, err)
+		}
+	}
+
+	// Forbidding row 0's only edge leaves it none, which the re-solve finds.
+	a, err := lsap.NewSparseRect(2, 3, []ap.Edge[int64]{{U: 0, V: 0, Cost: 0}, {U: 1, V: 0, Cost: 0}, {U: 1, V: 1, Cost: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := a.Match(); err != nil || !slices.Equal(m, []int{0, 1}) {
+		t.Fatalf("got %v, %v; want [0 1]", m, err)
+	}
+	a.Fix(0, 0, false)
+	if m, err := a.Match(); !errors.Is(err, ap.ErrInfeasible) {
+		t.Errorf("after Fix: got %v, %v; want ErrInfeasible", m, err)
+	}
+}
+
+func TestRectSparseErrors(t *testing.T) {
+	for _, tc := range []struct {
+		nU, nV int
+		edges  []ap.Edge[int64]
+		want   string
+	}{
+		{0, 3, nil, "lsap: nu = 0; want nu ≥ 1"},
+		{3, 0, nil, "lsap: nv = 0; want nv ≥ 1"},
+		{2, 3, []ap.Edge[int64]{{U: 0, V: 3}}, "lsap: edge 0 (0, 3) out of range for nu = 2, nv = 3"},
+		// Transposed: the error still names the caller's indices.
+		{3, 2, []ap.Edge[int64]{{U: 0, V: 1}, {U: 0, V: 2}}, "lsap: edge 1 (0, 2) out of range for nu = 3, nv = 2"},
+		{3, 2, []ap.Edge[int64]{{U: 3, V: 0}}, "lsap: edge 0 (3, 0) out of range for nu = 3, nv = 2"},
+		{2, 3, []ap.Edge[int64]{{U: 1, V: 2}, {U: 1, V: 2}}, "lsap: duplicate edge (1, 2)"},
+		// Transposed: only the range is checked in the caller's indices.
+		{3, 2, []ap.Edge[int64]{{U: 2, V: 1}, {U: 2, V: 1}}, "lsap: duplicate edge"},
+		{2, 2, []ap.Edge[int64]{{U: 0, V: 2}}, "lsap: edge 0 (0, 2) out of range for n = 2"}, // NewSparse's message
+	} {
+		_, err := lsap.NewSparseRect(tc.nU, tc.nV, tc.edges)
+		if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+			t.Errorf("%d×%d %v: got %v; want %q", tc.nU, tc.nV, tc.edges, err, tc.want)
+		}
+	}
+	if _, err := lsap.NewSparseRect(0, 0, []ap.Edge[int64](nil)); err == nil ||
+		err.Error() != "lsap: n = 0; want n ≥ 1" {
+		t.Errorf("0×0: got %v", err)
+	}
+}
+
+// TestRectSparseSquare checks that NewSparseRect(n, n, edges) is
+// NewSparse(n, edges).
+func TestRectSparseSquare(t *testing.T) {
+	rng := rand.New(rand.NewPCG(96, 5))
+	for range 200 {
+		c, mask := randomRect(rng)
+		n := len(c)
+		c = c[:min(n, len(c[0]))]
+		n = len(c)
+		for i := range c {
+			c[i], mask[i] = c[i][:n], mask[i][:n]
+		}
+		edges := maskEdges(rng, c, mask[:n])
+		a, errA := lsap.NewSparseRect(n, n, edges)
+		b, errB := lsap.NewSparse(n, edges)
+		if errA != nil || errB != nil {
+			t.Fatalf("%v: %v, %v", c, errA, errB)
+		}
+		checkSameMatch(t, a, b, n, n)
+	}
+}

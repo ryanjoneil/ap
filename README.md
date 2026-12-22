@@ -491,9 +491,11 @@ fmt.Println(p, a.Cost()) // [1 2 0] 49
 `Assign` returns `ap.ErrOverflow` if solving would overflow the cost type. Use
 a wider type, such as `int64`, or smaller costs.
 
-`New` also accepts a rectangular n×m matrix. The solver then assigns every row
-or every column, whichever is fewer, and `Match` returns the column of each
-row, or −1 if the row is unassigned. `Assign` is for square problems only, and
+`New` also accepts a rectangular n×m matrix, and `NewSparseRect(nU, nV,
+edges)` a rectangular sparse problem, in which an element of the larger side
+may have no edges. The solver then assigns every row or every column,
+whichever is fewer, and `Match` returns the column of each row, or −1 if the
+row is unassigned. `Assign` is for square problems only, and
 returns `ap.ErrInfeasible` for any other.
 
 ```go

@@ -33,7 +33,7 @@ func allEdges[T ap.Integer](c [][]T) []ap.Edge[T] {
 // 1, 4) and v = (−4, 1, 2, 4) (Figure 4.6(d) and the last step), here
 // 0-based.
 func TestSparsePreprocessingBookExample(t *testing.T) {
-	a, err := newSparse(4, allEdges(bookExample))
+	a, err := newSparse(4, 4, allEdges(bookExample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestSparsePreprocessingInvariants(t *testing.T) {
 				}
 			}
 		}
-		a, err := newSparse(n, edges)
+		a, err := newSparse(n, n, edges)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestSparsePreprocessingFallback(t *testing.T) {
 				}
 			}
 		}
-		a, err := newSparse(n, edges)
+		a, err := newSparse(n, n, edges)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestSparsePreprocessingFallback(t *testing.T) {
 		checkPreprocessed(t, name, a)
 
 		// Rerun the preprocessing alone to see whether initialize fell back.
-		b, _ := newSparse(n, edges)
+		b, _ := newSparse(n, n, edges)
 		for i := range n {
 			b.rowMate[i], b.colMate[i] = -1, -1
 		}

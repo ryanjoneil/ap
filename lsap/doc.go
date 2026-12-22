@@ -9,15 +9,15 @@
 // graph, while c is the cost matrix for those edges. The constraints specify
 // that each row (u ∈ U) is assigned to one column (v ∈ V) and vice versa.
 //
-// The dense solver also solves the rectangular problem, where c is n×m with
-// n ≠ m (book §5.4.4): it assigns every element of the smaller side, so that
+// Both solvers also solve the rectangular problem, where c is n×m with
+// n ≠ m (book §5.4.4): they assign every element of the smaller side, so that
 // the constraints of the larger side become ∑ x ≤ 1. Their dual prices are
 // then at most 0, and 0 on every unassigned element. Assign is for square
 // problems; Match reports the pairs of any problem.
 //
-// There are two solvers. [New] builds a dense solver from a complete n×n cost
-// matrix, and [NewSparse] builds a sparse solver from a list of edges, where
-// a missing edge is forbidden. Both support Fix, which forbids or requires an
+// There are two solvers. [New] builds a dense solver from a complete n×m cost
+// matrix, and [NewSparse] and [NewSparseRect] build a sparse solver from a
+// list of edges, where a missing edge is forbidden. Both support Fix, which forbids or requires an
 // edge, incremental re-solve and Copy, and both report dual prices and reduced
 // costs. Reset loads a new cost matrix into a solver, reusing its memory.
 //
@@ -65,18 +65,19 @@
 // describe the related sparse code LAPJVsp of the same paper, which the
 // sparse solver otherwise doesn't follow.
 //
-// For a rectangular problem, the dense solver doesn't add the dummy rows of
-// zeros with which book §5.4.4 makes the problem square. Its rows are the
-// smaller side, transposing the matrix if needed, and Lawler's algorithm runs
-// on the n×m matrix as it is, keeping the price of every unassigned column at
-// 0, so that the search may end at any of them. It starts from the row
-// reduction of Basic_preprocessing (§4.1.2, Algorithm 4.1), not from Jonker
-// and Volgenant's column reduction, which would give unassigned columns other
-// prices; and it re-solves from scratch after a Fix that leaves a column
-// unassigned at a price other than 0. Book §5.4.4 surveys rectangular
-// algorithms, among them Bijsterbosch and Volgenant's improved version of
-// Volgenant's rectangular adaptation of LAPJV, reference [99] in the book's
-// bibliography:
+// For a rectangular problem, neither solver adds the dummy rows of zeros with
+// which book §5.4.4 makes the problem square. Their rows are the smaller side,
+// transposing the problem if needed, and Lawler's algorithm, or Hungarian_SP,
+// runs on the problem as it is, keeping the price of every unassigned column
+// at 0, so that the search may end at any of them. The sparse solver allows a
+// column with no edges. Both start from the row reduction of
+// Basic_preprocessing (§4.1.2, Algorithm 4.1), not from Jonker and Volgenant's
+// column reduction, which would give unassigned columns other prices, followed
+// by one pass of Algorithm 4.13 (Augmenting_row_reduction); and both re-solve
+// from scratch after a Fix that leaves a column unassigned at a price other
+// than 0. Book §5.4.4 surveys rectangular algorithms, among them Bijsterbosch
+// and Volgenant's improved version of Volgenant's rectangular adaptation of
+// LAPJV, reference [99] in the book's bibliography:
 //
 //	J. Bijsterbosch and A.T. Volgenant.
 //	"Solving the rectangular assignment problem and applications."

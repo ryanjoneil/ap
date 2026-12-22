@@ -146,8 +146,25 @@ func FromEdges[T ap.Integer](n int, edges []ap.Edge[T]) (*CSR, []T, error) {
 	if err := checkSize("n", n); err != nil {
 		return nil, nil, err
 	}
-	dims := fmt.Sprintf("n = %d", n)
-	g, order, err := build(n, n, len(edges), dims, func(i int) (int, int) { return edges[i].U, edges[i].V })
+	return fromEdges(n, n, fmt.Sprintf("n = %d", n), edges)
+}
+
+// FromEdgesRect builds an nU x nV graph from weighted edges. The returned
+// costs are parallel to Adj. It reports an error for an empty graph, an
+// out-of-range endpoint or a duplicate edge, naming the sizes nu and nv.
+func FromEdgesRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*CSR, []T, error) {
+	if err := checkSize("nu", nU); err != nil {
+		return nil, nil, err
+	}
+	if err := checkSize("nv", nV); err != nil {
+		return nil, nil, err
+	}
+	return fromEdges(nU, nV, fmt.Sprintf("nu = %d, nv = %d", nU, nV), edges)
+}
+
+// fromEdges is FromEdges and FromEdgesRect after the size checks.
+func fromEdges[T ap.Integer](nU, nV int, dims string, edges []ap.Edge[T]) (*CSR, []T, error) {
+	g, order, err := build(nU, nV, len(edges), dims, func(i int) (int, int) { return edges[i].U, edges[i].V })
 	if err != nil {
 		return nil, nil, err
 	}
