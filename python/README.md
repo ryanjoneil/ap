@@ -84,9 +84,9 @@ print(ap.lsap([[1.5, 2], [2, 1.5]], scale=10).cost)  # 3.0
 ```
 
 Errors derive from `APError`: `InfeasibleError`, `InvalidProblemError` (also a
-`ValueError`) and `CostOverflowError` (also an `OverflowError`). `lbap` and `klsap` still
-require square costs. `klsap` returns
-an empty list for an infeasible problem instead of raising.
+`ValueError`) and `CostOverflowError` (also an `OverflowError`). `lbap` and
+`klsap` still require square costs. `klsap` returns an empty list for an
+infeasible problem instead of raising.
 
 ## How it works
 
