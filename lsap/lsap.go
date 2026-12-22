@@ -57,11 +57,31 @@ type kernel[T ap.Integer] interface {
 }
 
 // problem is a kernel's costs, as dense, a rows×cols matrix, or as edges, a
-// sparse edge list. Exactly one of dense and edges is set.
+// sparse edge list. Exactly one of dense and edges is set, though edges may
+// be empty.
 type problem[T ap.Integer] struct {
 	rows, cols int
 	dense      [][]T
 	edges      []ap.Edge[T]
+}
+
+// minCost returns the smallest cost, and false if there is none.
+func (p problem[T]) minCost() (T, bool) {
+	var minC T
+	found := false
+	for _, row := range p.dense {
+		for _, cij := range row {
+			if !found || cij < minC {
+				minC, found = cij, true
+			}
+		}
+	}
+	for _, e := range p.edges {
+		if !found || e.Cost < minC {
+			minC, found = e.Cost, true
+		}
+	}
+	return minC, found
 }
 
 // New returns a solver for the n×m cost matrix costs, where costs[u][v] is
@@ -150,7 +170,7 @@ func (a *LSAP[T]) Reset(costs [][]T) error {
 // that case. To keep a solver to fall back on, call Copy before Assign or
 // Fix.
 func NewSparse[T ap.Integer](n int, edges []ap.Edge[T]) (*LSAP[T], error) {
-	s, err := newSparse(n, n, edges)
+	s, err := newSparse(n, n, edges, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +224,7 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 		}
 		edges = swapped
 	}
-	s, err := newSparse(rows, cols, edges)
+	s, err := newSparse(rows, cols, edges, 0)
 	if d := (*graph.DuplicateError)(nil); transposed && errors.As(err, &d) {
 		return nil, fmt.Errorf("lsap: %w", &graph.DuplicateError{U: d.V, V: d.U})
 	}
@@ -221,9 +241,7 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 // SetCardinality returns an error, and leaves the solver as it was, if
 // k > min(nU, nV), or if k < min(nU, nV) and minC − 1 is the smallest value
 // of T, where minC is the smallest cost: for k < min(nU, nV) the solver gives
-// its dummy elements the cost δ = min(0, minC − 1). It also returns an error
-// for k < min(nU, nV) on a solver created with [NewSparse] or
-// [NewSparseRect], which doesn't support it yet.
+// its dummy elements the cost δ = min(0, minC − 1).
 //
 // For k < min(nU, nV), Match returns [ap.ErrInfeasible] if more than k edges
 // are required, or if the allowed edges admit no k pairs. DualPrices then has
@@ -248,30 +266,30 @@ func (a *LSAP[T]) SetCardinality(k int) error {
 	flip := transposed != a.transposed
 	p := a.k.original()
 
+	capacity := 0
+	if k < s {
+		if minC, ok := p.minCost(); ok && minC-1 == intmath.MinOf[T]() {
+			return fmt.Errorf("lsap: cost %d is too small for %T with cardinality %d", minC, minC, k)
+		}
+		capacity = max(a.nU, a.nV) - k
+	}
+
 	var next kernel[T]
 	if p.dense == nil {
-		if k < s {
-			return errors.New("lsap: cardinality not supported")
+		rows, cols, edges := p.rows, p.cols, p.edges
+		if flip {
+			rows, cols = cols, rows
+			edges = make([]ap.Edge[T], len(p.edges))
+			for i, e := range p.edges {
+				edges[i] = ap.Edge[T]{U: e.V, V: e.U, Cost: e.Cost}
+			}
 		}
-		sp, err := newSparse(p.rows, p.cols, p.edges)
+		sp, err := newSparse(rows, cols, edges, capacity)
 		if err != nil {
 			return err
 		}
 		next = sp
 	} else {
-		capacity := 0
-		if k < s {
-			minC := p.dense[0][0]
-			for _, row := range p.dense {
-				for _, cij := range row {
-					minC = min(minC, cij)
-				}
-			}
-			if minC-1 == intmath.MinOf[T]() {
-				return fmt.Errorf("lsap: cost %d is too small for %T with cardinality %d", minC, minC, k)
-			}
-			capacity = max(a.nU, a.nV) - k
-		}
 		d := new(dense[T])
 		if err := d.reset(p.dense, flip, capacity); err != nil {
 			return err

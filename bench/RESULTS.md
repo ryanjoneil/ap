@@ -415,3 +415,115 @@ Medians, in milliseconds. No run is separated. Memory per operation grows by
 | `LargeSparse`, uniform, n = 100,000 | 1,624 | 1,635 | +0.7% | no |
 | `LargeSparse`, geometric, n = 100,000 | 1,897 | 1,902 | +0.3% | no |
 | `LargeSparse`, two-cost, n = 100,000 | 48,545 | 48,247 | −0.6% | no |
+
+## k-cardinality `lsap` (#98)
+
+Date: 2026-12-22. Code: the #98 branch, which solves the k-cardinality problem
+with a pooled dummy column in both kernels, against `v0.9.0`. Same machine as
+above; Linux 7.0.0-48-generic, go1.27.0. An idle machine (load average 0.1 to
+1.7), at low priority on one pinned core. Five rounds of the square
+benchmarks, alternating the two versions, as for #94 and #96, then five runs
+of the cardinality benchmarks and three of an uncommitted crossover benchmark
+on the new code only:
+
+    GOMAXPROCS=1 nice -n 19 taskset -c 4 ./new-lsap.test -test.run '^$' \
+        -test.bench Cardinality -test.count 1 -test.benchmem
+
+### Native against padding
+
+`BenchmarkCardinalityDense` and `BenchmarkCardinalitySparse` time `New` or
+`NewSparseRect`, `SetCardinality(k)` and `Match`, against `New` or `NewSparse`
+and `Assign` on the square problem of size n + m − k that `padCardinality`
+builds: m − k dummy rows and n − k dummy columns, at cost 0 to every real
+element and prohibitive to each other (left out in the sparse form). Medians
+of 5 runs, in milliseconds; every run of one side was faster than every run
+of the other.
+
+| class | n × m | k | native | padded | padded / native |
+|---|---|---|---|---|---|
+| uniform | 1,000 × 1,000 | 100 | 86.4 | 246 | 2.8 |
+| uniform | 1,000 × 1,000 | 500 | 199 | 611 | 3.1 |
+| uniform | 1,000 × 1,000 | 999 | 62.8 | 27.8 | **0.44** |
+| uniform | 1,000 × 2,000 | 100 | 186 | 364 | 2.0 |
+| uniform | 1,000 × 2,000 | 500 | 615 | 955 | 1.6 |
+| uniform | 1,000 × 2,000 | 999 | 1,023 | 22.2 | **0.022** |
+| geometric | 1,000 × 1,000 | 100 | 89.2 | 286 | 3.2 |
+| geometric | 1,000 × 1,000 | 500 | 212 | 670 | 3.2 |
+| geometric | 1,000 × 1,000 | 999 | 111 | 94.1 | **0.85** |
+| geometric | 1,000 × 2,000 | 100 | 186 | 477 | 2.6 |
+| geometric | 1,000 × 2,000 | 500 | 617 | 1,141 | 1.8 |
+| geometric | 1,000 × 2,000 | 999 | 1,057 | 23.3 | **0.022** |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 100 | 9.21 | 951 | 103 |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 500 | 35.4 | 2,508 | 71 |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 999 | 64.8 | 71.7 | 1.1 |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 1,000 | 1,766 | — | — |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 5,000 | 8,630 | — | — |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 9,999 | 18,510 | — | — |
+
+Native loses at k = s − 1 in every dense case, by up to 46 times. The design
+expected this: row reduction fills the pool first, since δ is below every real
+cost, and then each of the k augmentations labels the full pool and scans its
+L − k rows. Native is also far slower than the same problem at k = s, which
+has no pool: 6.86 ms for dense uniform 1,000 × 2,000 (see #94) against 1,023
+ms at k = 999, and 4.17 ms for sparse 10,000 × 100,000 (see #96) against 18.5
+s at k = 9,999. The padded 10,000 × 100,000 case is left out: its dummy rows
+alone would need about 10¹⁰ edges.
+
+Where native starts to lose, from the crossover benchmark, uniform class,
+medians of 3 runs in milliseconds:
+
+| n × m | k | dense native | dense padded | sparse native | sparse padded |
+|---|---|---|---|---|---|
+| 1,000 × 1,000 | 700 | 190 | 519 | | |
+| 1,000 × 1,000 | 800 | 153 | 395 | | |
+| 1,000 × 1,000 | 900 | 102 | 214 | | |
+| 1,000 × 1,000 | 950 | 74.0 | 112 | | |
+| 1,000 × 1,000 | 990 | 62.6 | 60.9 | | |
+| 1,000 × 2,000 | 700 | 768 | 888 | 45.5 | 2,668 |
+| 1,000 × 2,000 | 800 | 807 | 829 | 50.4 | 2,659 |
+| 1,000 × 2,000 | 900 | 910 | 699 | 56.3 | 2,523 |
+| 1,000 × 2,000 | 950 | 937 | 642 | 60.0 | 2,455 |
+| 1,000 × 2,000 | 990 | 1,013 | 624 | 63.7 | 2,383 |
+
+Dense native loses from between k = 0.8·s and 0.9·s at 1,000 × 2,000, where
+k = 800 is a tie, and from about k = 0.99·s at 1,000 × 1,000. Sparse native wins at every k measured. Which rule to adopt is
+open; see #98.
+
+### Square problems against v0.9.0
+
+Medians of 5 alternating runs, in milliseconds. "Separate" means every run of
+one version was faster than every run of the other.
+
+| benchmark | v0.9.0 | #98 | change | separate |
+|---|---|---|---|---|
+| `DenseUniform100` | 0.139 | 0.138 | −0.4% | no |
+| `DenseUniform1K` | 18.5 | 17.7 | −4.4% | yes |
+| `DenseIncremental1Kx100` | 133 | 119 | −10.7% | yes |
+| `DenseCopy1Kx1K` | 32.4 | 31.9 | −1.8% | yes |
+| `LargeDense`, uniform, n = 1,000 | 18.5 | 17.7 | −4.1% | yes |
+| `LargeDense`, uniform, n = 5,000 | 876 | 825 | −5.8% | yes |
+| `LargeDense`, geometric, n = 1,000 | 93.4 | 90.0 | −3.7% | yes |
+| `LargeDense`, geometric, n = 5,000 | 7,157 | 6,983 | −2.4% | no |
+| `LargeDense`, two-cost, n = 1,000 | 10.0 | 9.75 | −2.8% | yes |
+| `LargeDense`, two-cost, n = 5,000 | 304 | 286 | −5.9% | no |
+| `LargeDense`, Machol–Wien, n = 1,000 | 1,625 | 1,815 | **+11.6%** | yes |
+| `LargeDense`, Machol–Wien, n = 2,000 | 12,980 | 14,410 | **+11.0%** | yes |
+| `klsap` `Dense`, n = 100, k = 10 | 12.5 | 13.0 | **+4.4%** | yes |
+| `klsap` `Dense`, n = 100, k = 100 | 113 | 118 | **+4.2%** | yes |
+| `klsap` `Dense`, n = 1,000, k = 10 | 6,384 | 6,803 | **+6.6%** | yes |
+| `qap` `Assign`, uniform, n = 9 | 2.81 | 2.89 | +3.1% | no |
+| `qap` `Assign`, grid, n = 9 | 1.04 | 1.06 | +1.6% | no |
+| `qap` `Assign`, uniform, n = 12 | 98.6 | 101 | +2.1% | no |
+| `qap` `Assign`, grid, n = 12 | 61.1 | 62.1 | +1.7% | yes |
+| `SparseUniform10K` | 57.3 | 57.8 | +0.9% | no |
+| `SparseIncremental10Kx100` | 219 | 222 | +1.0% | yes |
+| `LargeSparse`, uniform, n = 100,000 | 1,625 | 1,649 | +1.5% | yes |
+| `LargeSparse`, geometric, n = 100,000 | 1,900 | 1,911 | +0.6% | no |
+| `LargeSparse`, two-cost, n = 100,000 | 48,410 | 49,260 | +1.7% | yes |
+
+The slowdowns in bold are all in the dense kernel. #94 measured the same
+benchmarks within 3.4% of v0.9.0; since then the dense kernel has changed in
+#94's review fixes and in #98's pool, which restructured the loop in `path`
+and made `remove` log each removed cost for `original`. Which change causes
+them is not yet established, and they are unresolved; see #98.
+

@@ -51,8 +51,9 @@ func checkMatch(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mas
 // required, and mask allows no other edge in their rows and columns. The
 // answer is then req plus the best k − len(req) pairs among the other rows and
 // columns, since with k < min(n, m) a required edge's row need not be matched
-// otherwise. The sign rules don't apply to the rows and columns of req: their
-// prices only make the required edges' reduced costs 0 (see DualPrices).
+// otherwise. With k < min(n, m), the sign rules don't apply to the rows and
+// columns of req: their prices only make the required edges' reduced costs 0
+// (see DualPrices).
 func checkMatchReq(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, mask [][]bool, k int, req [][2]int) {
 	t.Helper()
 
@@ -141,15 +142,19 @@ func checkMatchReq(t *testing.T, name string, a *lsap.LSAP[int64], c [][]int64, 
 		}
 	}
 
+	// With k < min(nU, nV), the sign rules can't hold on required rows and
+	// columns (see DualPrices), so they are exempt. With k = min(nU, nV),
+	// nothing is.
+	exempt := k < min(nU, nV)
 	obj := int64(k) * d.W
 	for u, x := range d.U {
-		if (k < nU && x > 0 && !reqU[u]) || (m[u] < 0 && x != 0) {
+		if (k < nU && x > 0 && (!exempt || !reqU[u])) || (m[u] < 0 && x != 0) {
 			t.Fatalf("%s: %v: match %v, U[%d] = %d", name, c, m, u, x)
 		}
 		obj += x
 	}
 	for v, x := range d.V {
-		if (k < nV && x > 0 && !reqV[v]) || (!matchedV[v] && x != 0) {
+		if (k < nV && x > 0 && (!exempt || !reqV[v])) || (!matchedV[v] && x != 0) {
 			t.Fatalf("%s: %v: match %v, V[%d] = %d", name, c, m, v, x)
 		}
 		obj += x
@@ -696,16 +701,64 @@ func TestRectSparseSquare(t *testing.T) {
 	}
 }
 
-func TestCardinalityExactlyK(t *testing.T) {
-	for _, c := range [][][]int64{{{-1, -1}, {-1, -1}}, {{0, 0}, {0, 0}}, {{5, 5}, {5, 5}}} {
+// cardKind is a kind of solver for the k-cardinality tests. build returns a
+// solver for c that allows exactly the edges mask allows, unsolved, where a
+// nil mask allows every edge: the dense one forbids the others with Fix, and
+// the sparse one leaves them out of its edges. kept returns the mask that
+// SetCardinality leaves, since it drops fixes but not missing edges.
+type cardKind struct {
+	name   string
+	build  func(t *testing.T, rng *rand.Rand, c [][]int64, mask [][]bool) *lsap.LSAP[int64]
+	sparse bool
+}
+
+var cardKinds = []cardKind{{"dense", newMasked, false}, {"sparse", newSparseMasked, true}}
+
+func (k cardKind) kept(mask [][]bool) [][]bool {
+	if k.sparse {
+		return mask
+	}
+	return nil
+}
+
+// buildInt8 is cardKind.build for int8 costs, without the shuffles, and
+// returns the constructor's error.
+func (k cardKind) buildInt8(c [][]int8, mask [][]bool) (*lsap.LSAP[int8], error) {
+	if !k.sparse {
 		a, err := lsap.New(c)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		if err := a.SetCardinality(1); err != nil {
-			t.Fatal(err)
+		for u, row := range c {
+			for v := range row {
+				if !allowed(mask, u, v) {
+					a.Fix(u, v, false)
+				}
+			}
 		}
-		checkMatch(t, "k = 1", a, c, nil, 1)
+		return a, nil
+	}
+	var edges []ap.Edge[int8]
+	for u, row := range c {
+		for v, cost := range row {
+			if allowed(mask, u, v) {
+				edges = append(edges, ap.Edge[int8]{U: u, V: v, Cost: cost})
+			}
+		}
+	}
+	return lsap.NewSparseRect(len(c), len(c[0]), edges)
+}
+
+func TestCardinalityExactlyK(t *testing.T) {
+	for _, kind := range cardKinds {
+		rng := rand.New(rand.NewPCG(98, 0))
+		for _, c := range [][][]int64{{{-1, -1}, {-1, -1}}, {{0, 0}, {0, 0}}, {{5, 5}, {5, 5}}} {
+			a := kind.build(t, rng, c, nil)
+			if err := a.SetCardinality(1); err != nil {
+				t.Fatal(err)
+			}
+			checkMatch(t, kind.name+" k = 1", a, c, nil, 1)
+		}
 	}
 }
 
@@ -721,116 +774,117 @@ func setCardinality(t *testing.T, rng *rand.Rand, a *lsap.LSAP[int64], c [][]int
 	}
 }
 
-func TestCardinalityDense(t *testing.T) {
-	rng := rand.New(rand.NewPCG(98, 1))
-	for range 2000 {
-		c, mask := randomRect(rng)
-		a, err := lsap.New(c)
-		if err != nil {
-			t.Fatalf("%v: New: %v", c, err)
-		}
-		s := min(len(c), len(c[0]))
-		for _, i := range rng.Perm(s) {
-			setCardinality(t, rng, a, c, mask, i+1)
-			checkMatch(t, "k", a, c, mask, i+1)
-		}
+func TestCardinality(t *testing.T) {
+	for _, kind := range cardKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(98, 1))
+			for range 2000 {
+				c, mask := randomRect(rng)
+				a := kind.build(t, rng, c, mask)
+				s := min(len(c), len(c[0]))
+				for _, i := range rng.Perm(s) {
+					setCardinality(t, rng, a, c, mask, i+1)
+					checkMatch(t, "k", a, c, mask, i+1)
+				}
+			}
+		})
 	}
 }
 
-func TestCardinalityDenseFix(t *testing.T) {
-	rng := rand.New(rand.NewPCG(98, 2))
-	for range 2000 {
-		c, mask := randomRect(rng)
-		s := min(len(c), len(c[0]))
-		if s < 2 {
-			continue
-		}
-		k := 1 + rng.IntN(s-1)
-		a, err := lsap.New(c)
-		if err != nil {
-			t.Fatalf("%v: New: %v", c, err)
-		}
-		setCardinality(t, rng, a, c, mask, k)
-		checkMatch(t, "solve", a, c, mask, k)
-		m, err := a.Match()
-		cost, duals := a.Cost(), a.DualPrices()
+func TestCardinalityFix(t *testing.T) {
+	for _, kind := range cardKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(98, 2))
+			for range 2000 {
+				c, mask := randomRect(rng)
+				s := min(len(c), len(c[0]))
+				if s < 2 {
+					continue
+				}
+				k := 1 + rng.IntN(s-1)
+				a := kind.build(t, rng, c, mask)
+				setCardinality(t, rng, a, c, mask, k)
+				checkMatch(t, "solve", a, c, mask, k)
+				m, err := a.Match()
+				cost, duals := a.Cost(), a.DualPrices()
 
-		b := a.Copy()
-		randomFixes(t, rng, "copy", b, c, cloneMask(mask), k, 5)
-		if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
-			(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
-			t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
-		}
+				b := a.Copy()
+				randomFixes(t, rng, "copy", b, c, cloneMask(mask), k, 5)
+				if m2, err2 := a.Match(); !slices.Equal(m, m2) || !errors.Is(err2, err) ||
+					(err == nil && (a.Cost() != cost || !reflect.DeepEqual(a.DualPrices(), duals))) {
+					t.Fatalf("%v: original after fixing a copy: %v, %v; want %v, %v", c, m2, err2, m, err)
+				}
 
-		randomFixes(t, rng, "original", a, c, mask, k, 5)
+				randomFixes(t, rng, "original", a, c, mask, k, 5)
+			}
+		})
 	}
 }
 
 func TestCardinalityRequired(t *testing.T) {
 	c := [][]int64{{1, 9, 9}, {9, 9, 9}, {9, 9, 2}}
 	req := [][2]int{{1, 0}, {0, 1}}
-	for _, k := range []int{1, 2} {
-		a, err := lsap.New(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := a.SetCardinality(k); err != nil {
-			t.Fatal(err)
-		}
-		mask := fullRectMask(3, 3)
-		for _, e := range req {
-			a.Fix(e[0], e[1], true)
-			fixMask(mask, e[0], e[1], true)
-		}
-		m, err := a.Match()
-		if k == 1 {
-			if !errors.Is(err, ap.ErrInfeasible) {
-				t.Errorf("k = 1: got %v, %v; want ErrInfeasible", m, err)
+	for _, kind := range cardKinds {
+		rng := rand.New(rand.NewPCG(98, 7))
+		for _, k := range []int{1, 2} {
+			a := kind.build(t, rng, c, nil)
+			if err := a.SetCardinality(k); err != nil {
+				t.Fatal(err)
 			}
-			continue
+			mask := fullRectMask(3, 3)
+			for _, e := range req {
+				a.Fix(e[0], e[1], true)
+				fixMask(mask, e[0], e[1], true)
+			}
+			m, err := a.Match()
+			if k == 1 {
+				if !errors.Is(err, ap.ErrInfeasible) {
+					t.Errorf("%s k = 1: got %v, %v; want ErrInfeasible", kind.name, m, err)
+				}
+				continue
+			}
+			if err != nil || !slices.Equal(m, []int{1, 0, -1}) || a.Cost() != 18 {
+				t.Errorf("%s k = 2: got %v, %v, cost %d; want [1 0 -1], cost 18", kind.name, m, err, a.Cost())
+			}
+			checkMatchReq(t, kind.name+" k = 2", a, c, mask, k, req)
 		}
-		if err != nil || !slices.Equal(m, []int{1, 0, -1}) || a.Cost() != 18 {
-			t.Errorf("k = 2: got %v, %v, cost %d; want [1 0 -1], cost 18", m, err, a.Cost())
-		}
-		checkMatchReq(t, "k = 2", a, c, mask, k, req)
 	}
 }
 
 func TestCardinalityDefault(t *testing.T) {
-	rng := rand.New(rand.NewPCG(98, 3))
-	for range 200 {
-		n := 2 + rng.IntN(5)
-		c := make([][]int64, n)
-		for i := range c {
-			c[i] = make([]int64, n)
-			for j := range c[i] {
-				c[i][j] = rng.Int64N(19) - 9
-			}
-		}
-		want, err := lsap.New(c)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p, err := want.Assign()
-		if err != nil {
-			t.Fatal(err)
-		}
-		a, _ := lsap.New(c)
-		for _, k := range []int{0, n, 1 + rng.IntN(n-1), 0, n} {
-			if err := a.SetCardinality(k); err != nil {
-				t.Fatalf("%v: SetCardinality(%d): %v", c, k, err)
-			}
-			got, err := a.Assign()
-			if k > 0 && k < n {
-				if !errors.Is(err, ap.ErrInfeasible) {
-					t.Fatalf("%v: k = %d: Assign %v, %v; want ErrInfeasible", c, k, got, err)
+	for _, kind := range cardKinds {
+		rng := rand.New(rand.NewPCG(98, 3))
+		for range 200 {
+			n := 2 + rng.IntN(5)
+			c := make([][]int64, n)
+			for i := range c {
+				c[i] = make([]int64, n)
+				for j := range c[i] {
+					c[i][j] = rng.Int64N(19) - 9
 				}
-				continue
 			}
-			if err != nil || !slices.Equal(got, p) || a.Cost() != want.Cost() ||
-				!reflect.DeepEqual(a.DualPrices(), want.DualPrices()) {
-				t.Fatalf("%v: k = %d: Assign %v, %v, cost %d, %v; want %v, cost %d, %v",
-					c, k, got, err, a.Cost(), a.DualPrices(), p, want.Cost(), want.DualPrices())
+			want := kind.build(t, rng, c, nil)
+			p, err := want.Assign()
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := kind.build(t, rng, c, nil)
+			for _, k := range []int{0, n, 1 + rng.IntN(n-1), 0, n} {
+				if err := a.SetCardinality(k); err != nil {
+					t.Fatalf("%s %v: SetCardinality(%d): %v", kind.name, c, k, err)
+				}
+				got, err := a.Assign()
+				if k > 0 && k < n {
+					if !errors.Is(err, ap.ErrInfeasible) {
+						t.Fatalf("%s %v: k = %d: Assign %v, %v; want ErrInfeasible", kind.name, c, k, got, err)
+					}
+					continue
+				}
+				if err != nil || !slices.Equal(got, p) || a.Cost() != want.Cost() ||
+					!reflect.DeepEqual(a.DualPrices(), want.DualPrices()) {
+					t.Fatalf("%s %v: k = %d: Assign %v, %v, cost %d, %v; want %v, cost %d, %v",
+						kind.name, c, k, got, err, a.Cost(), a.DualPrices(), p, want.Cost(), want.DualPrices())
+				}
 			}
 		}
 	}
@@ -838,119 +892,147 @@ func TestCardinalityDefault(t *testing.T) {
 
 func TestCardinalityErrors(t *testing.T) {
 	c := [][]int64{{5, 1, 7, 3, 9}, {2, 8, 4, 6, 0}}
-	a, err := lsap.New(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.SetCardinality(1); err != nil {
-		t.Fatal(err)
-	}
-	m, err := a.Match()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.SetCardinality(3); err == nil || err.Error() != "lsap: cardinality 3 is larger than min(2, 5)" {
-		t.Errorf("k = 3 on 2×5: got %v", err)
-	}
-	if m2, err := a.Match(); err != nil || !slices.Equal(m, m2) {
-		t.Errorf("after the error: %v, %v; want %v", m2, err, m)
-	}
-	checkMatch(t, "after the error", a, c, nil, 1)
+	for _, kind := range cardKinds {
+		a := kind.build(t, rand.New(rand.NewPCG(98, 8)), c, nil)
+		if err := a.SetCardinality(1); err != nil {
+			t.Fatal(err)
+		}
+		m, err := a.Match()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetCardinality(3); err == nil || err.Error() != "lsap: cardinality 3 is larger than min(2, 5)" {
+			t.Errorf("%s k = 3 on 2×5: got %v", kind.name, err)
+		}
+		if m2, err := a.Match(); err != nil || !slices.Equal(m, m2) {
+			t.Errorf("%s after the error: %v, %v; want %v", kind.name, m2, err, m)
+		}
+		checkMatch(t, kind.name+" after the error", a, c, nil, 1)
 
-	b, err := lsap.New([][]int8{{-127, -127}, {-127, -127}}) // M = −126
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.SetCardinality(1); err == nil || err.Error() != "lsap: cost -127 is too small for int8 with cardinality 1" {
-		t.Errorf("int8 −127s with k = 1: got %v", err)
-	}
-	// The cost, −254, overflows int8, so the solver still reports that.
-	if m, err := b.Match(); !errors.Is(err, ap.ErrOverflow) {
-		t.Errorf("int8 −127s after the error: %v, %v; want ErrOverflow", m, err)
+		b, err := kind.buildInt8([][]int8{{-127, -127}, {-127, -127}}, nil) // M = −126
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.SetCardinality(1); err == nil || err.Error() != "lsap: cost -127 is too small for int8 with cardinality 1" {
+			t.Errorf("%s int8 −127s with k = 1: got %v", kind.name, err)
+		}
+		// The cost, −254, overflows int8, so the solver still reports that.
+		if m, err := b.Match(); !errors.Is(err, ap.ErrOverflow) {
+			t.Errorf("%s int8 −127s after the error: %v, %v; want ErrOverflow", kind.name, m, err)
+		}
 	}
 }
 
 func TestCardinalityDropsFixes(t *testing.T) {
-	rng := rand.New(rand.NewPCG(98, 4))
-	for range 500 {
-		c, mask := randomRect(rng)
-		k := 1 + rng.IntN(min(len(c), len(c[0])))
-		a := newMasked(t, rng, c, mask)
-		checkMatch(t, "masked", a, c, mask, min(len(c), len(c[0])))
+	for _, kind := range cardKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(98, 4))
+			for range 500 {
+				c, mask := randomRect(rng)
+				s := min(len(c), len(c[0]))
+				k := 1 + rng.IntN(s)
+				a := kind.build(t, rng, c, mask)
+				checkMatch(t, "masked", a, c, mask, s)
+				kept := kind.kept(cloneMask(mask))
 
-		b := a.Copy()
-		// After the copy, forbid one more edge in each, which the other must
-		// not see, nor forget its own removals.
-		u, v := rng.IntN(len(c)), rng.IntN(len(c[0]))
-		a.Fix(u, v, false)
-		mask[u][v] = false
-		b.Fix(rng.IntN(len(c)), rng.IntN(len(c[0])), false)
-		if err := b.SetCardinality(k); err != nil {
-			t.Fatal(err)
-		}
-		checkMatch(t, "copy", b, c, nil, k)
-		checkMatch(t, "original", a, c, mask, min(len(c), len(c[0])))
-		if err := a.SetCardinality(k); err != nil {
-			t.Fatal(err)
-		}
-		checkMatch(t, "original", a, c, nil, k)
+				b := a.Copy()
+				// After the copy, forbid one more edge in each, which the
+				// other must not see, nor forget its own removals.
+				u, v := rng.IntN(len(c)), rng.IntN(len(c[0]))
+				a.Fix(u, v, false)
+				mask[u][v] = false
+				b.Fix(rng.IntN(len(c)), rng.IntN(len(c[0])), false)
+				if err := b.SetCardinality(k); err != nil {
+					t.Fatal(err)
+				}
+				checkMatch(t, "copy", b, c, kept, k)
+				checkMatch(t, "original", a, c, mask, s)
+				if err := a.SetCardinality(k); err != nil {
+					t.Fatal(err)
+				}
+				checkMatch(t, "original", a, c, kept, k)
+			}
+		})
 	}
 }
 
 // TestCardinalityOverflowInt8 is TestRectOverflowInt8 with a random k: a
-// narrow T never gives a wrong answer.
+// narrow T never gives a wrong answer. The sparse solver leaves out about a
+// fifth of the edges, as in TestRectSparseOverflowInt8.
 func TestCardinalityOverflowInt8(t *testing.T) {
-	rng := rand.New(rand.NewPCG(98, 5))
-	var rejected, overflowed, solved int
-	for range 2000 {
-		n, m := 1+rng.IntN(4), 1+rng.IntN(4)
-		k := 1 + rng.IntN(min(n, m))
-		w := 1 + rng.Int64N(128) // Costs in [−w, w − 1] ⊆ int8.
-		c64 := make([][]int64, n)
-		c := make([][]int8, n)
-		for i := range c {
-			c64[i], c[i] = make([]int64, m), make([]int8, m)
-			for j := range c[i] {
-				c64[i][j] = rng.Int64N(2*w) - w
-				c[i][j] = int8(c64[i][j])
+	for _, kind := range cardKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(98, 5))
+			var rejected, overflowed, infeasible, solved int
+			for range 2000 {
+				n, m := 1+rng.IntN(4), 1+rng.IntN(4)
+				k := 1 + rng.IntN(min(n, m))
+				w := 1 + rng.Int64N(128) // Costs in [−w, w − 1] ⊆ int8.
+				c64 := make([][]int64, n)
+				c := make([][]int8, n)
+				var mask [][]bool
+				if kind.sparse {
+					mask = make([][]bool, n)
+				}
+				for i := range c {
+					c64[i], c[i] = make([]int64, m), make([]int8, m)
+					if mask != nil {
+						mask[i] = make([]bool, m)
+					}
+					for j := range c[i] {
+						c64[i][j] = rng.Int64N(2*w) - w
+						c[i][j] = int8(c64[i][j])
+						if mask != nil {
+							mask[i][j] = rng.IntN(5) > 0
+						}
+					}
+				}
+				a, err := kind.buildInt8(c, mask)
+				if err == nil {
+					err = a.SetCardinality(k)
+				}
+				if err != nil {
+					rejected++
+					continue
+				}
+				match, err := a.Match()
+				if errors.Is(err, ap.ErrOverflow) {
+					overflowed++
+					continue
+				}
+				best, feasible := bruteforce.MinSumK(c64, mask, k)
+				if !feasible {
+					if !errors.Is(err, ap.ErrInfeasible) {
+						t.Fatalf("%v mask %v, k = %d: %v, %v; want ErrInfeasible", c64, mask, k, match, err)
+					}
+					infeasible++
+					continue
+				}
+				var sum int64
+				var pairs int
+				for u, v := range match {
+					if v >= 0 {
+						sum += c64[u][v]
+						pairs++
+					}
+				}
+				if err != nil || pairs != k || sum != best || int64(a.Cost()) != best {
+					t.Fatalf("%v mask %v, k = %d: %v, %v, cost %d; want %d pairs, cost %d",
+						c, mask, k, match, err, a.Cost(), k, best)
+				}
+				solved++
 			}
-		}
-		a, err := lsap.New(c)
-		if err == nil {
-			err = a.SetCardinality(k)
-		}
-		if err != nil {
-			rejected++
-			continue
-		}
-		match, err := a.Match()
-		if errors.Is(err, ap.ErrOverflow) {
-			overflowed++
-			continue
-		}
-		best, _ := bruteforce.MinSumK(c64, nil, k)
-		var sum int64
-		var pairs int
-		for u, v := range match {
-			if v >= 0 {
-				sum += c64[u][v]
-				pairs++
+			if rejected == 0 || overflowed == 0 || solved == 0 || (kind.sparse && infeasible == 0) {
+				t.Errorf("rejected %d, overflowed %d, infeasible %d, solved %d; want some of each",
+					rejected, overflowed, infeasible, solved)
 			}
-		}
-		if err != nil || pairs != k || sum != best || int64(a.Cost()) != best {
-			t.Fatalf("%v, k = %d: %v, %v, cost %d; want %d pairs, cost %d", c, k, match, err, a.Cost(), k, best)
-		}
-		solved++
-	}
-	if rejected == 0 || overflowed == 0 || solved == 0 {
-		t.Errorf("rejected %d, overflowed %d, solved %d; want some of each", rejected, overflowed, solved)
+		})
 	}
 }
 
-// TestCardinalitySparse checks that the sparse solver takes the default
-// cardinality, which drops its fixes, and refuses any other until it
-// supports one.
-func TestCardinalitySparse(t *testing.T) {
+// TestCardinalitySparseDefault checks that the sparse solver takes the default
+// cardinality, which drops its fixes but keeps its missing edges.
+func TestCardinalitySparseDefault(t *testing.T) {
 	rng := rand.New(rand.NewPCG(98, 6))
 	for range 200 {
 		c, mask := randomRect(rng)
@@ -965,11 +1047,68 @@ func TestCardinalitySparse(t *testing.T) {
 			}
 			checkSameMatch(t, a, want, nU, nV)
 		}
-		if s := min(nU, nV); s > 1 {
-			if err := a.SetCardinality(s - 1); err == nil || err.Error() != "lsap: cardinality not supported" {
-				t.Fatalf("%v: SetCardinality(%d): %v", c, s-1, err)
+	}
+}
+
+// TestCardinalitySparseIsolated has rows and columns with no edges: only
+// (0, 0) and (1, 1), so one or two pairs are feasible, and three aren't.
+func TestCardinalitySparseIsolated(t *testing.T) {
+	c := [][]int64{{2, 0, 0}, {0, -3, 0}, {0, 0, 0}}
+	mask := [][]bool{{true, false, false}, {false, true, false}, {false, false, false}}
+	edges := []ap.Edge[int64]{{U: 0, V: 0, Cost: 2}, {U: 1, V: 1, Cost: -3}}
+	for _, tc := range []struct {
+		k    int
+		want []int
+		cost int64
+	}{{1, []int{-1, 1, -1}, -3}, {2, []int{0, 1, -1}, -1}, {3, nil, 0}} {
+		a, err := lsap.NewSparseRect(3, 3, edges)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SetCardinality(tc.k); err != nil {
+			t.Fatalf("k = %d: %v", tc.k, err)
+		}
+		m, err := a.Match()
+		if tc.want == nil {
+			if !errors.Is(err, ap.ErrInfeasible) {
+				t.Errorf("k = %d: got %v, %v; want ErrInfeasible", tc.k, m, err)
 			}
-			checkSameMatch(t, a, want, nU, nV)
+			continue
+		}
+		if err != nil || !slices.Equal(m, tc.want) || a.Cost() != tc.cost {
+			t.Errorf("k = %d: got %v, %v, cost %d; want %v, cost %d", tc.k, m, err, a.Cost(), tc.want, tc.cost)
+		}
+		checkMatch(t, "isolated", a, c, mask, tc.k)
+	}
+}
+
+// TestPadCardinality checks the benchmarks' baselines, padCardinality and
+// padCardinalitySparse, against brute force, on nonnegative costs.
+func TestPadCardinality(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 9))
+	for range 300 {
+		c, _ := randomRect(rng)
+		for _, row := range c {
+			for j := range row {
+				row[j] += 9
+			}
+		}
+		n, m := len(c), len(c[0])
+		k := 1 + rng.IntN(min(n, m))
+		want, _ := bruteforce.MinSumK(c, nil, k)
+		a, err := lsap.New(padCardinality(c, k))
+		if err != nil {
+			t.Fatal(err)
+		}
+		edges := maskEdges(rng, c, nil)
+		b, err := lsap.NewSparse(n+m-k, padCardinalitySparse(n, m, k, edges))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []*lsap.LSAP[int64]{a, b} {
+			if _, err := x.Assign(); err != nil || x.Cost() != want {
+				t.Fatalf("%v, k = %d: %v, cost %d; want %d", c, k, err, x.Cost(), want)
+			}
 		}
 	}
 }

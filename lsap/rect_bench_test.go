@@ -116,3 +116,140 @@ func BenchmarkRectSparse(b *testing.B) {
 		})
 	}
 }
+
+// padCardinality returns a square problem of size n + m − k whose optimal
+// assignments contain an optimal k-cardinality solution of the n×m problem
+// c: m − k dummy rows and n − k dummy columns, joined to every real element
+// at cost 0 and to each other at a prohibitive cost. Each dummy row then takes
+// a real column, and each dummy column a real row, which leaves exactly k real
+// pairs. It is the baseline for the native solve. Book §5.4.2 says that
+// Volgenant (reference [679]) solves the problem by a transformation into a
+// standard LSAP; whether this is his transformation is unchecked.
+//
+// The prohibitive cost is P = (n + m)·(maxC + 1), with costs in [0, maxC]: an
+// assignment that uses it costs at least P, and one that doesn't at most
+// k·maxC < P.
+func padCardinality(c [][]int64, k int) [][]int64 {
+	n, m := len(c), len(c[0])
+	var maxC int64
+	for _, row := range c {
+		for _, cij := range row {
+			maxC = max(maxC, cij)
+		}
+	}
+	prohibitive := int64(n+m) * (maxC + 1)
+	size := n + m - k
+	p := make([][]int64, size)
+	for i := range p {
+		p[i] = make([]int64, size)
+		if i < n {
+			copy(p[i], c[i])
+			continue
+		}
+		for j := m; j < size; j++ {
+			p[i][j] = prohibitive
+		}
+	}
+	return p
+}
+
+// padCardinalitySparse is padCardinality for the edges of an n×m sparse
+// problem: the dummies' edges to real elements, at cost 0, are explicit, and
+// the prohibitive ones are left out.
+func padCardinalitySparse(n, m, k int, edges []ap.Edge[int64]) []ap.Edge[int64] {
+	p := append(make([]ap.Edge[int64], 0, len(edges)+(m-k)*m+(n-k)*n), edges...)
+	for i := n; i < n+m-k; i++ {
+		for j := range m {
+			p = append(p, ap.Edge[int64]{U: i, V: j})
+		}
+	}
+	for j := m; j < n+m-k; j++ {
+		for i := range n {
+			p = append(p, ap.Edge[int64]{U: i, V: j})
+		}
+	}
+	return p
+}
+
+// cardinalities returns the values of k benchmarked for s = min(n, m): s/10,
+// s/2 and s − 1.
+func cardinalities(s int) []int { return []int{s / 10, s / 2, s - 1} }
+
+// BenchmarkCardinalityDense compares the native k-cardinality solve, which
+// includes the call to SetCardinality, with padCardinality, on the uniform
+// and geometric classes of book §4.10.1, as BenchmarkRectDense does.
+func BenchmarkCardinalityDense(b *testing.B) {
+	classes := []struct {
+		name  string
+		class func(rng *rand.Rand, n int) instances.Class
+	}{
+		{"uniform", func(rng *rand.Rand, _ int) instances.Class { return instances.Uniform(rng, benchK) }},
+		{"geometric", func(rng *rand.Rand, n int) instances.Class { return instances.Geometric(rng, n, benchK) }},
+	}
+	for _, cl := range classes {
+		for _, s := range [][2]int{{1000, 1000}, {1000, 2000}} {
+			n, m := s[0], s[1]
+			c := func() [][]int64 { return instances.DenseRect(n, m, cl.class(benchRNG(), max(n, m))) }
+			for _, k := range cardinalities(min(n, m)) {
+				name := fmt.Sprintf("class=%s/n=%d/m=%d/k=%d", cl.name, n, m, k)
+				b.Run(name+"/native", func(b *testing.B) {
+					c := c()
+					for b.Loop() {
+						a, err := lsap.New(c)
+						if err != nil {
+							b.Fatal(err)
+						}
+						if err := a.SetCardinality(k); err != nil {
+							b.Fatal(err)
+						}
+						if _, err := a.Match(); err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+				b.Run(name+"/padded", func(b *testing.B) {
+					benchDense(b, padCardinality(c(), k))
+				})
+			}
+		}
+	}
+}
+
+// BenchmarkCardinalitySparse is BenchmarkCardinalityDense for the sparse
+// solver, on the uniform class with 10 edges per row of the smaller side (see
+// [instances.SparseRect]). The padded 10,000×100,000 cases are left out, as
+// in BenchmarkRectSparse: their dummy rows alone would need about 10¹⁰ edges.
+func BenchmarkCardinalitySparse(b *testing.B) {
+	const degree = 10
+	for _, s := range [][2]int{{1000, 2000}, {10000, 100000}} {
+		n, m := s[0], s[1]
+		edges := func() []ap.Edge[int64] {
+			rng := benchRNG()
+			return instances.SparseRect(rng, n, m, degree, instances.Uniform(rng, benchK))
+		}
+		for _, k := range cardinalities(n) {
+			name := fmt.Sprintf("class=uniform/n=%d/m=%d/degree=%d/k=%d", n, m, degree, k)
+			b.Run(name+"/native", func(b *testing.B) {
+				edges := edges()
+				for b.Loop() {
+					a, err := lsap.NewSparseRect(n, m, edges)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if err := a.SetCardinality(k); err != nil {
+						b.Fatal(err)
+					}
+					if _, err := a.Match(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			if m > 10000 {
+				continue
+			}
+			b.Run(name+"/padded", func(b *testing.B) {
+				benchSparse(b, n+m-k, padCardinalitySparse(n, m, k, edges()))
+			})
+		}
+	}
+}

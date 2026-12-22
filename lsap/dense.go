@@ -57,25 +57,32 @@ import (
 //
 // Departure from the source: the kernel can solve the k-cardinality LSAP
 // (book §5.4.2), which asks for exactly k < s = min(n, m) pairs of an n×m
-// problem. This construction is ours, in the style of the book's
-// transformation of Volgenant (reference [679]), pending a check of [679]
-// and of Bijsterbosch and Volgenant [99]: add L − k dummy columns, L =
-// max(n, m), to the smaller side, each joined to every element of the larger
-// side at cost δ = min(0, minC − 1), below every real cost. The kernel's rows
-// are then the larger side, all L of them assigned. At most L − k of them go
-// to dummies, so at least k real pairs form. At most k do too: the least
-// cost f(j) of j real pairs is convex in j, as the cost of a min-cost flow is
-// in the flow, so f(j) − f(k) ≥ (j − k)·minC > (j − k)·δ for j > k, and a
-// solution with j > k real pairs, which uses j − k fewer dummies, costs more
-// than one with k. So an optimal solution fills every dummy, and its real
-// pairs are an optimal k-cardinality solution.
+// problem, by transforming it into a rectangular LSAP. Book §5.4.2 says that
+// Volgenant (reference [679]) solves the problem by a transformation into a
+// standard LSAP, and that Bijsterbosch and Volgenant (reference [99]) propose
+// transformations into equivalent rectangular LSAPs; see doc.go. Neither
+// paper has been checked, so nothing here is taken from them: the one-sided
+// form below, with δ and a pooled column, and its proof, are ours.
+//
+// Add L − k dummy columns, L = max(n, m), to the smaller side, each joined to
+// every element of the larger side at cost δ = min(0, minC − 1), below every
+// real cost. The kernel's rows are then the larger side, all L of them
+// assigned. At most L − k of them go to dummies, so at least k real pairs
+// form. At most k do too: the least cost f(j) of j real pairs is convex in j,
+// as the cost of a min-cost flow is in the flow, so f(j) − f(k) ≥
+// (j − k)·(f(1) − f(0)) ≥ (j − k)·minC > (j − k)·δ for j > k, and a solution
+// with j > k real pairs, which uses j − k fewer dummies, costs more than one
+// with k. So an optimal solution fills every dummy, and its real pairs are an
+// optimal k-cardinality solution.
 //
 // The dummies are interchangeable, so they are one pooled column, the last,
-// with capacity L − k and one price. Each cost row stores δ in it. While the
-// pool has spare capacity it is a free column, so path stops on reaching it,
-// and it keeps the free price 0. Once full, it acts as an assigned column, and
-// when path labels it, every row in the pool joins the tree at once, since
-// each has reduced cost 0 on its pool edge.
+// with capacity L − k and one price, like a column with demand L − k in the
+// semi-assignment problem of book §5.4.3; its handling here is ours too. Each
+// cost row stores δ in it. While the pool has spare capacity it is a free
+// column, so path stops on reaching it, and it keeps the free price 0. Once
+// full, it acts as an assigned column, and when path labels it, every row in
+// the pool joins the tree at once, since each has reduced cost 0 on its pool
+// edge.
 type dense[T ap.Integer] struct {
 	m    T   // Cost of a removed edge; every real cost is below m
 	maxT T   // Largest value of T, cached for path

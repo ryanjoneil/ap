@@ -511,6 +511,27 @@ if err != nil {
 fmt.Println(m, a.Cost()) // [-1 0 -1] 1
 ```
 
+`SetCardinality(k)` asks either kind of solver for exactly k pairs, for any k
+up to min(n, m), at least cost. Like `Reset`, it drops fixes. `DualPrices` then
+sets `W`, the price of the constraint that there be k pairs, so that each edge
+has reduced cost c − U − V − W.
+
+```go
+a, err := lsap.New([][]int64{{4, 1, 3}, {2, 0, 5}, {3, 2, 2}})
+if err != nil {
+    log.Fatal(err)
+}
+if err := a.SetCardinality(2); err != nil {
+    log.Fatal(err)
+}
+
+m, err := a.Match()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(m, a.Cost()) // [-1 1 2] 2
+```
+
 Both variants report dual prices and reduced costs, and both are incremental:
 `Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
 next `Assign` re-solves from the previous solution rather than starting over.
@@ -823,6 +844,10 @@ Erratum: Computers & Operations Research 37 (2010): 426-427.
 E.D. Taillard.
 "Robust taboo search for the quadratic assignment problem."
 Parallel Computing 17 (1991): 443-455.
+
+A.T. Volgenant.
+"Solving the k-cardinality assignment problem by transformation."
+European Journal of Operational Research 157 (2004): 322-331.
 ```
 
 [ap]:   https://en.wikipedia.org/wiki/Assignment_problem

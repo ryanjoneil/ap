@@ -13,8 +13,8 @@
 // n ≠ m (book §5.4.4): they assign every element of the smaller side, so that
 // the constraints of the larger side become ∑ x ≤ 1. Their dual prices are
 // then at most 0, and 0 on every unassigned element. Assign is for square
-// problems; Match reports the pairs of any problem. The dense solver also
-// solves the k-cardinality problem (book §5.4.2), which asks for exactly
+// problems; Match reports the pairs of any problem. Both solvers also solve
+// the k-cardinality problem (book §5.4.2), which asks for exactly
 // k < min(n, m) pairs: see [LSAP.SetCardinality].
 //
 // There are two solvers. [New] builds a dense solver from a complete n×m cost
@@ -84,6 +84,26 @@
 //	J. Bijsterbosch and A.T. Volgenant.
 //	"Solving the rectangular assignment problem and applications."
 //	Annals of Operations Research 181 (2010): 443-462.
+//
+// For the k-cardinality problem, both solvers transform it into a rectangular
+// LSAP that they solve as above: the larger side becomes the rows, all of them
+// assigned, and the smaller side gains L − k dummy elements, L = max(n, m),
+// joined to every row at a cost δ below every real cost, which forces exactly
+// k real pairs. The dummies are one pooled column of capacity L − k. Book
+// §5.4.2 says that Volgenant solves the problem by a transformation into a
+// standard LSAP, in reference [679] of its bibliography,
+//
+//	A.T. Volgenant.
+//	"Solving the k-cardinality assignment problem by transformation."
+//	European Journal of Operational Research 157 (2004): 322-331.
+//
+// and that Bijsterbosch and Volgenant [99], above, propose transformations
+// into equivalent rectangular LSAPs. Neither paper has been checked, so this
+// transformation, its proof (see the dense kernel) and the pool are not
+// taken from them. The book's §5.4.2 also notes that the preprocessing of
+// §4.1.2 and §4.4.4 doesn't carry over to the k-cardinality problem itself;
+// on the transformed problem, both solvers start from the row reduction of
+// Algorithm 4.1 alone.
 //
 // Implementing rectangular assignment algorithms is the subject of
 //
