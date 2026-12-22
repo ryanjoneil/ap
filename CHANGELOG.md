@@ -16,6 +16,15 @@ Added:
   `lsap.NewSparseRect(nU, nV, edges)`. An element of the larger side may have
   no edges. Solving 1,000×2,000 natively is about 260 times faster than
   padding it to square.
+* #98: `LSAP.SetCardinality(k)` asks either `lsap` solver, dense or sparse,
+  for exactly k pairs, for any k up to min(n, m), at least cost. `DualPrices`
+  then sets `W`, the price of the cardinality constraint. `SetCardinality`
+  drops fixes, like `Reset`. It uses Volgenant's transformation with
+  Bijsterbosch and Volgenant's start. On dense 1,000×1,000 and 1,000×2,000
+  problems it is 8 to 22 times faster than padding to square for k up to
+  s/2, and 1.2 to 1.4 times at k = s − 1 on 1,000×2,000, but up to 1.8 times
+  slower at k = s − 1 on 1,000×1,000. Sparse 1,000×2,000 is 90 to 1,000 times
+  faster than padding.
 
 ## v0.9.0
 

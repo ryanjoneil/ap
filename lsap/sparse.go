@@ -63,22 +63,38 @@ import (
 //   - The book's algorithms solve square problems. Here the kernel has n rows
 //     and cols ≥ n columns, and assigns every row, which solves the
 //     rectangular LSAP of book §5.4.4 without the cols − n dummy rows that
-//     the book uses to make it square. Book §5.4.4 cites rectangular
-//     algorithms, among them Bijsterbosch and Volgenant's (reference [99]),
-//     and Crouse (2016) is on implementing them (see doc.go). This kernel
-//     ports neither, but follows the argument of the dense kernel's solve:
-//     the search ends at the first unassigned column it scans, which is
-//     right provided every unassigned column has the same price, 0. The dual
-//     update lowers v only on scanned columns, which are assigned, and
+//     the book uses to make it square. The design is RJV's, Volgenant's
+//     rectangular LAPJV (book reference [677]), as Bijsterbosch and
+//     Volgenant (reference [99] §2) describe it, as in the dense kernel (see
+//     dense): the search ends at the first unassigned column it scans, which
+//     is right provided every unassigned column has the same price, 0. The
+//     dual update lowers v only on scanned columns, which are assigned, and
 //     assigned columns stay assigned, so the rule holds once it holds at the
 //     start. A square problem is initialized and solved exactly as before. A
 //     rectangular one starts from initializeRect, which allows columns with
 //     no edges, and after a fix that frees a column with a price other than
 //     0, re-solves from scratch (see restart).
+//   - The kernel can solve the k-cardinality LSAP with Volgenant's
+//     transformation ([679] §2), as the dense kernel does (see dense): its
+//     rows are the smaller side, and the last column is a pool of capacity
+//     s − k, joined to every row by an ordinary edge of cost δ, which is last
+//     in the row since the pool has the highest index. The pool keeps no
+//     colMate entry: its rows are those with rowMate[i] = pool. While it has
+//     spare capacity it is a free column, and the search ends on scanning
+//     it. Once full, scanning it scans every row in it, at the pool's label,
+//     since each has reduced cost 0 on its pool edge, and the dual update
+//     raises u for each of those rows and lowers the pool's price once. The
+//     pool starts from poolStart, Bijsterbosch and Volgenant's start ([99]
+//     §3), as in the dense kernel, and its prices map to the k-cardinality
+//     dual as the dense kernel's do (see dualPrices).
 type sparse[T ap.Integer] struct {
 	maxT T   // Largest value of T, cached for the search
 	n    int // Number of rows, each of which is assigned
-	cols int // Number of columns, at least n
+	cols int // Number of columns, the pool included; at least n if there is no pool
+
+	pool     int // Column index of the pool, the last; −1 if none
+	poolFree int // Spare capacity of the pool
+	delta    T   // Cost of every pool edge, δ = min(0, minC − 1)
 
 	b        T    // Margin: every |u[i]| and |v[j]| is at most b
 	l        T    // Label cap: every label the search scans is at most l
@@ -113,21 +129,46 @@ type sparse[T ap.Integer] struct {
 	pred    []int      // pred[j] = row preceding column j on its path
 	done    []bool     // done[j] = true if column j is scanned (j ∈ SV)
 	touched []int      // Columns whose labels were set by this search
-	scanned []int      // Columns scanned by this search, in order
+	scanned []int      // Columns scanned by this search, in order, apart from the pool
+	pooled  []int      // Rows in the pool, if this search scanned it
 	heap    minHeap[T] // Unscanned columns by (dist, column)
 }
 
 // newSparse builds a sparse kernel for a problem with the given edges, rows
-// rows and cols ≥ rows columns, and initializes it. See NewSparse and
-// NewSparseRect for the errors it returns. It checks the size of a square
-// problem, with NewSparse's messages, which name n; NewSparseRect checks the
-// sizes of a rectangular one. If initializing would overflow T, newSparse
-// still succeeds, and assign returns ap.ErrOverflow.
-func newSparse[T ap.Integer](rows, cols int, edges []ap.Edge[T]) (*sparse[T], error) {
+// rows and cols columns, and initializes it. If capacity is 0, there is no
+// pool, and cols ≥ rows. See NewSparse and NewSparseRect for the errors it
+// returns. It checks the size of a square problem, with NewSparse's messages,
+// which name n; NewSparseRect checks the sizes of a rectangular one. If
+// initializing would overflow T, newSparse still succeeds, and assign returns
+// ap.ErrOverflow.
+//
+// Otherwise the kernel has a pool column, cols, of that capacity, for a
+// k-cardinality problem with capacity = s − k (see sparse), and an edge
+// (i, cols) of cost δ for each row i. Then the caller must have checked the
+// edges, which come from another kernel, and that minC − 1 is above the
+// smallest value of T.
+func newSparse[T ap.Integer](rows, cols int, edges []ap.Edge[T], capacity int) (*sparse[T], error) {
 	var g *graph.CSR
 	var c []T
 	var err error
-	if n := rows; n == cols {
+	pool, delta := -1, T(0)
+	if capacity > 0 {
+		var minC T
+		for i, e := range edges {
+			if i == 0 || e.Cost < minC {
+				minC = e.Cost
+			}
+		}
+		// With no edges, δ = −1 is below every real cost, vacuously.
+		pool, delta = cols, min(0, minC-1)
+		withPool := make([]ap.Edge[T], len(edges), len(edges)+rows)
+		copy(withPool, edges)
+		for i := range rows {
+			withPool = append(withPool, ap.Edge[T]{U: i, V: pool, Cost: delta})
+		}
+		cols++
+		g, c, err = graph.FromEdgesRect(rows, cols, withPool)
+	} else if n := rows; n == cols {
 		if n < 1 {
 			return nil, fmt.Errorf("lsap: n = %d; want n ≥ 1", n)
 		}
@@ -153,16 +194,19 @@ func newSparse[T ap.Integer](rows, cols int, edges []ap.Edge[T]) (*sparse[T], er
 	}
 
 	a := &sparse[T]{
-		maxT:    maxT,
-		n:       n,
-		cols:    cols,
-		g:       g,
-		c:       c,
-		u:       make([]T, n),
-		v:       make([]T, cols),
-		rowMate: make([]int, n),
-		rowEdge: make([]int, n),
-		colMate: make([]int, cols),
+		maxT:     maxT,
+		n:        n,
+		cols:     cols,
+		pool:     pool,
+		poolFree: capacity,
+		delta:    delta,
+		g:        g,
+		c:        c,
+		u:        make([]T, n),
+		v:        make([]T, cols),
+		rowMate:  make([]int, n),
+		rowEdge:  make([]int, n),
+		colMate:  make([]int, cols),
 	}
 	a.b, a.l = a.margin(bigA)
 	_, a.sumFits = intmath.MulInt(bigA, n)
@@ -238,7 +282,9 @@ func (a *sparse[T]) inMargin(x T) bool {
 // case, so that infeasibility takes precedence over overflow. In a
 // rectangular problem a column with no edges is simply never assigned.
 // Otherwise a square problem uses Jonker and Volgenant's preprocessing, and
-// Basic_preprocessing if that fails, and a rectangular one initializeRect.
+// Basic_preprocessing if that fails, and a rectangular one initializeRect. A
+// problem with a pool, in which every row has an edge, starts from
+// poolStart, as in the dense kernel (see initializePool).
 func (a *sparse[T]) initialize() {
 	g := a.g
 	for i := 0; i < a.n; i++ {
@@ -249,6 +295,10 @@ func (a *sparse[T]) initialize() {
 	}
 	for j := range a.colMate {
 		a.colMate[j] = -1
+	}
+	if a.pool >= 0 {
+		a.initializePool()
+		return
 	}
 	if a.n == a.cols {
 		seen := make([]bool, a.n) // seen[j] = true if column j has an edge
@@ -479,6 +529,9 @@ func (a *sparse[T]) augmentingRowReduction() bool {
 				}
 			}
 
+			if g.Adj[ef] == a.pool {
+				break // The row stays free; see poolStart.
+			}
 			e, tie := ef, false
 			switch {
 			case es < 0:
@@ -497,6 +550,9 @@ func (a *sparse[T]) augmentingRowReduction() bool {
 			}
 
 			j := g.Adj[e]
+			if j == a.pool {
+				break
+			}
 			r := a.colMate[j]
 			a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
 			if r >= 0 {
@@ -518,13 +574,13 @@ func (a *sparse[T]) augmentingRowReduction() bool {
 // rowReduction alone. It expects u and v to be 0, and rowMate and colMate to
 // be −1. Every row has an edge.
 //
-// As a departure from the source, which runs Augmenting_row_reduction after
-// column reduction and Reduction_transfer on a square matrix, it runs here
-// after row reduction on a rectangular one, as in the dense kernel (see its
-// initializeRect). It still keeps every free column at price 0, as the search
-// needs (see sparse): it lowers v[j] only for the column j it assigns, and
-// assigned columns stay assigned. See bench/RESULTS.md for what one pass
-// gains over rowReduction alone.
+// This is RJV's initialization, as in the dense kernel (see its
+// initializeRect), with the same departure: rowReduction first assigns each
+// row it can to a column of reduced cost 0, where RJV starts
+// Augmenting_row_reduction with every row free. It still keeps every free
+// column at price 0, as the search needs (see sparse): it lowers v[j] only for
+// the column j it assigns, and assigned columns stay assigned. See
+// bench/RESULTS.md for what one pass gains over rowReduction alone.
 func (a *sparse[T]) initializeRect() {
 	if a.rowReduction(); a.overflow {
 		return
@@ -532,13 +588,97 @@ func (a *sparse[T]) initializeRect() {
 	if a.augmentingRowReduction() && a.setRowPrices() {
 		return
 	}
+	a.clear()
+	a.rowReduction()
+}
+
+// initializePool is initializeRect for a problem with a pool, in which every
+// row has an edge: poolStart, then Augmenting_row_reduction on the rows it
+// leaves free, as in the dense kernel (see its initializeRect and poolStart).
+// If a dual price would leave the margin, it starts again from poolStart
+// alone.
+func (a *sparse[T]) initializePool() {
+	if a.poolStart(); a.overflow || a.infeasible {
+		return
+	}
+	if a.augmentingRowReduction() && a.setRowPrices() {
+		return
+	}
+	a.clear()
+	a.poolStart()
+}
+
+// clear unassigns every row, emptying the pool if any, and sets every dual
+// price to 0.
+func (a *sparse[T]) clear() {
 	for i := range a.n {
+		if a.pool >= 0 && a.rowMate[i] == a.pool {
+			a.poolFree++
+		}
 		a.u[i], a.rowMate[i] = 0, -1
 	}
 	for j := range a.cols {
 		a.v[j], a.colMate[j] = 0, -1
 	}
-	a.rowReduction()
+}
+
+// poolStart is the dense kernel's poolStart (see that for the source and the
+// argument), over the edges that are neither removed nor into a required
+// column. A row with no such real edge gets ρ[i] = maxT, which no cost
+// equals, so it goes into the pool first, and B is then outside the margin,
+// so B = δ. Such a row is left free only if every pooled row has no real
+// edge either; then the search finds the problem infeasible. Each pooled
+// row's rowEdge is its pool edge, the last in the row.
+func (a *sparse[T]) poolStart() {
+	g, c := a.g, a.c
+	removed, fixRow := a.removed, a.fixRow // nil if none
+	pool := a.pool
+	rows := a.scanned[:0] // Rows that aren't required; scanned is scratch until augment
+	for i := range a.n {
+		if a.fixCol != nil && a.fixCol[i] >= 0 {
+			continue
+		}
+		rho := a.maxT // ρ[i], until it is replaced below
+		for e := g.Start[i]; e < g.Start[i+1]-1; e++ {
+			if (removed == nil || !removed[e]) && (fixRow == nil || fixRow[g.Adj[e]] < 0) {
+				rho = min(rho, c[e])
+			}
+		}
+		a.u[i] = rho
+		rows = append(rows, i)
+	}
+	in, bound := poolBound(rows, a.u, a.poolFree, a.delta, a.inMargin) // in: rows that go into the pool
+	if !a.inMargin(bound) {
+		a.overflow = true
+		a.scanned = rows[:0]
+		return
+	}
+	for _, i := range rows[:in] {
+		a.u[i], a.rowMate[i], a.rowEdge[i] = bound, pool, g.Start[i+1]-1
+	}
+	a.poolFree -= in
+	a.v[pool] = a.delta - bound
+
+	for _, i := range rows[in:] {
+		rho := a.u[i]
+		if rho > bound {
+			a.u[i] = bound
+			continue
+		}
+		if !a.inMargin(rho) {
+			a.overflow = true
+			break
+		}
+		// Columns are sorted within a row, so this takes the lowest index.
+		for e := g.Start[i]; e < g.Start[i+1]-1; e++ {
+			j := g.Adj[e]
+			if c[e] == rho && a.colMate[j] < 0 && (removed == nil || !removed[e]) && (fixRow == nil || fixRow[j] < 0) {
+				a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
+				break
+			}
+		}
+	}
+	a.scanned = rows[:0]
 }
 
 // setRowPrices sets u[i] = c(i, rowMate[i]) − v[rowMate[i]] for each assigned
@@ -578,7 +718,7 @@ func (a *sparse[T]) setRowPrices() bool {
 // Column reduction, which starts a square problem (see preprocess), would set
 // a free column's price to its column minimum, so a rectangular problem starts
 // from the row reduction of Basic_preprocessing (book §4.1.2, Algorithm 4.1)
-// instead.
+// instead. A problem with a pool starts from poolStart.
 func (a *sparse[T]) rowReduction() {
 	g, c := a.g, a.c
 	removed, fixRow := a.removed, a.fixRow // nil if none
@@ -608,7 +748,8 @@ func (a *sparse[T]) rowReduction() {
 		a.u[i] = ui
 		// Columns are sorted within a row, so this takes the lowest index.
 		for e := first; e < hi; e++ {
-			if j := g.Adj[e]; c[e] == ui && a.colMate[j] < 0 && live(e) {
+			j := g.Adj[e]
+			if c[e] == ui && a.colMate[j] < 0 && live(e) {
 				a.rowMate[i], a.rowEdge[i], a.colMate[j] = j, e, i
 				break
 			}
@@ -680,6 +821,10 @@ func (a *sparse[T]) basicPreprocessing() {
 //
 // If a fix has set cold, assign first calls restart, which can find the
 // problem infeasible or overflowing.
+//
+// With a pool, rows in it are left out of the sum and the result. If the pool
+// still has spare capacity after solving, more than k edges are required, as
+// in the dense kernel (see its assign), and assign returns ap.ErrInfeasible.
 func (a *sparse[T]) assign() ([]int, error) {
 	if a.cold && !a.infeasible && !a.overflow {
 		a.restart()
@@ -714,9 +859,16 @@ func (a *sparse[T]) assign() ([]int, error) {
 		}
 	}
 
+	if a.poolFree > 0 {
+		return nil, ap.ErrInfeasible
+	}
+
 	var z T
 	carry := 0
-	for _, e := range a.rowEdge {
+	for i, e := range a.rowEdge {
+		if a.rowMate[i] == a.pool {
+			continue
+		}
 		ce := a.c[e]
 		if a.sumFits {
 			z += ce
@@ -732,9 +884,7 @@ func (a *sparse[T]) assign() ([]int, error) {
 	}
 	a.z = z
 
-	p := make([]int, a.n)
-	copy(p, a.rowMate)
-	return p, nil
+	return matchOf(a.rowMate, a.pool), nil
 }
 
 // augment finds a shortest augmenting path from the unassigned row s over
@@ -756,6 +906,14 @@ func (a *sparse[T]) assign() ([]int, error) {
 // label of −1 would not do: after the dual prices move, an edge into a
 // required column can have negative reduced cost. Every label augment
 // computes is at least −(A+2b) > minT (see margin), so none beats minT.
+//
+// As a departure from the source, the last column may be the pool (see
+// sparse), which has no colMate entry. If it has spare capacity, augment
+// takes it as the sink. Otherwise scanning it scans every row in the pool,
+// each with the pool's label, and records them in pooled for updateDuals. The
+// path through the pool moves one row in, pred[pool], and one out, the row
+// whose rowMate was the pool, so the pool stays full. One that ends there
+// takes a unit of its spare capacity.
 func (a *sparse[T]) augment(s int) bool {
 	g, c, u, v := a.g, a.c, a.u, a.v
 	dist, pred, done := a.dist, a.pred, a.done
@@ -764,6 +922,7 @@ func (a *sparse[T]) augment(s int) bool {
 	h := a.heap[:0]
 	touched := a.touched[:0]
 	scanned := a.scanned[:0]
+	pooled := a.pooled[:0]
 
 	// Label the columns adjacent to s, apart from the required ones. There
 	// are no duplicate edges, so each column is labelled once here.
@@ -799,8 +958,34 @@ func (a *sparse[T]) augment(s int) bool {
 		}
 		done[j] = true
 		if colMate[j] < 0 {
-			sink, delta = j, it.d
-			break
+			if j != a.pool || a.poolFree > 0 {
+				sink, delta = j, it.d
+				break
+			}
+			// The full pool: scan each row in it, as below for one row.
+			// The pool's own edge gives nd = it.d, which isn't below it.
+			for i, mate := range a.rowMate {
+				if mate != j {
+					continue
+				}
+				pooled = append(pooled, i)
+				d := it.d - u[i]
+				for e := g.Start[i]; e < g.Start[i+1]; e++ {
+					if removed != nil && removed[e] {
+						continue
+					}
+					k := g.Adj[e]
+					if nd := d + c[e] - v[k]; nd < dist[k] {
+						if dist[k] == maxT {
+							touched = append(touched, k)
+						}
+						dist[k] = nd
+						pred[k] = i
+						h.push(heapItem[T]{d: nd, j: int32(k)})
+					}
+				}
+			}
+			continue
 		}
 		scanned = append(scanned, j)
 
@@ -826,16 +1011,21 @@ func (a *sparse[T]) augment(s int) bool {
 		}
 	}
 
-	if sink >= 0 && !a.updateDuals(s, delta, scanned) {
+	if sink >= 0 && !a.updateDuals(s, delta, scanned, pooled) {
 		a.overflow = true
 		sink = -1
 	}
 
 	if sink >= 0 {
+		if sink == a.pool {
+			a.poolFree--
+		}
 		// Augment along the path from sink back to s.
 		for j := sink; ; {
 			i := pred[j]
-			a.colMate[j] = i
+			if j != a.pool {
+				a.colMate[j] = i
+			}
 			next := a.rowMate[i]
 			a.rowMate[i] = j
 			a.rowEdge[i] = g.Find(i, j)
@@ -853,6 +1043,7 @@ func (a *sparse[T]) augment(s int) bool {
 	a.heap = h[:0]
 	a.touched = touched[:0]
 	a.scanned = scanned[:0]
+	a.pooled = pooled[:0]
 	return sink >= 0
 }
 
@@ -862,7 +1053,11 @@ func (a *sparse[T]) augment(s int) bool {
 // false, leaving the remaining prices unchanged, at the first update that
 // would leave the margin a.b. 0 ≤ r ≤ δ, so no check can overflow: b − u[i]
 // and v[j] + b lie in [0, 2b].
-func (a *sparse[T]) updateDuals(s int, delta T, scanned []int) bool {
+//
+// If the search scanned the full pool, pooled holds its rows: updateDuals
+// raises u[i] for each by r = δ − dist[pool], and lowers the pool's price by
+// r once, so that each pool edge keeps reduced cost 0.
+func (a *sparse[T]) updateDuals(s int, delta T, scanned, pooled []int) bool {
 	u, v, b := a.u, a.v, a.b
 	if delta > b-u[s] {
 		return false
@@ -877,6 +1072,20 @@ func (a *sparse[T]) updateDuals(s int, delta T, scanned []int) bool {
 		u[i] += r
 		v[j] -= r
 	}
+	if len(pooled) == 0 {
+		return true
+	}
+	r := delta - a.dist[a.pool]
+	if r > v[a.pool]+b {
+		return false
+	}
+	for _, i := range pooled {
+		if r > b-u[i] {
+			return false
+		}
+		u[i] += r
+	}
+	v[a.pool] -= r
 	return true
 }
 
@@ -885,13 +1094,24 @@ func (a *sparse[T]) cost() T {
 	return a.z
 }
 
+// dualPrices returns the kernel's prices, or with a pool, the prices of the
+// k-cardinality dual, mapped as the dense kernel's dualPrices does. None of
+// them overflows: u[i], v_p and v[j] lie in the margin, and |δ| ≤ A.
 func (a *sparse[T]) dualPrices() (u, v []T, w T) {
-	return append([]T(nil), a.u...), append([]T(nil), a.v...), 0
+	return kDuals(a.u, a.v, a.pool, a.delta)
 }
 
-// live returns the index of edge (i, j), or -1 if it is out of range, missing
-// or removed.
+// realCols returns the number of columns, without the pool.
+func (a *sparse[T]) realCols() int {
+	return realCols(a.cols, a.pool)
+}
+
+// live returns the index of edge (i, j), or -1 if it is out of range, missing,
+// removed, or a pool edge, which isn't an edge of the caller's problem.
 func (a *sparse[T]) live(i, j int) int {
+	if j < 0 || j >= a.realCols() {
+		return -1
+	}
 	e := a.g.Find(i, j)
 	if e < 0 || (a.removed != nil && a.removed[e]) {
 		return -1
@@ -921,7 +1141,7 @@ func (a *sparse[T]) reducedCost(i, j int) (T, bool) {
 // conflict sets infeasible, unless overflow is already set, and changes
 // nothing else.
 func (a *sparse[T]) fix(i, j int, value bool) {
-	if i < 0 || i >= a.n || j < 0 || j >= a.cols {
+	if i < 0 || i >= a.n || j < 0 || j >= a.realCols() {
 		return
 	}
 	if value {
@@ -977,7 +1197,13 @@ func (a *sparse[T]) require(i, j int) {
 		}
 	}
 
-	if k := a.rowMate[i]; k >= 0 && k != j {
+	switch k := a.rowMate[i]; {
+	case k >= 0 && k == a.pool:
+		// Row i leaves the pool, which then has spare capacity, so it is a
+		// free column, and needs the free price 0 (see freed).
+		a.poolFree++
+		a.freed(k)
+	case k >= 0 && k != j:
 		a.colMate[k] = -1
 		a.freed(k)
 	}
@@ -1022,12 +1248,13 @@ func (a *sparse[T]) remove(i, j int) {
 	}
 }
 
-// freed is called when a fix unassigns column j. In a rectangular problem,
-// the search needs every unassigned column to have the same price, 0, which
-// it never changes (see sparse). If v[j] ≠ 0, freed sets cold, so that assign
-// calls restart. A square problem reassigns column j, so it needs no rule.
+// freed is called when a fix unassigns column j, or takes a row out of the
+// pool. In a rectangular problem, or one with a pool, the search needs every
+// unassigned column to have the same price, 0, which it never changes (see
+// sparse). If v[j] ≠ 0, freed sets cold, so that assign calls restart. A
+// square problem without a pool reassigns column j, so it needs no rule.
 func (a *sparse[T]) freed(j int) {
-	if a.n < a.cols && a.v[j] != 0 {
+	if (a.n < a.cols || a.pool >= 0) && a.v[j] != 0 {
 		a.cold = true
 	}
 }
@@ -1046,14 +1273,10 @@ func (a *sparse[T]) freed(j int) {
 // initializeRect, it skips Augmenting_row_reduction, which knows nothing of
 // removed or required edges. A row left with no available edge sets
 // infeasible (see rowReduction). The labels of required columns stay minT.
+// With a pool, it empties the pool and starts from poolStart instead.
 func (a *sparse[T]) restart() {
 	a.cold = false
-	for j := range a.cols {
-		a.v[j], a.colMate[j] = 0, -1
-	}
-	for i := range a.n {
-		a.u[i], a.rowMate[i] = 0, -1
-	}
+	a.clear()
 	for i, j := range a.fixCol {
 		if j < 0 {
 			continue
@@ -1065,7 +1288,26 @@ func (a *sparse[T]) restart() {
 		}
 		a.u[i], a.rowMate[i], a.rowEdge[i], a.colMate[j] = a.c[e], j, e, i
 	}
-	a.rowReduction()
+	if a.pool >= 0 {
+		a.poolStart()
+	} else {
+		a.rowReduction()
+	}
+}
+
+// original returns the edges, removed ones included and pool edges left out,
+// in kernel orientation. removed only marks edges, so it needs no undo log.
+func (a *sparse[T]) original() problem[T] {
+	cols := a.realCols()
+	edges := make([]ap.Edge[T], 0, len(a.c))
+	for i := range a.n {
+		for e := a.g.Start[i]; e < a.g.Start[i+1]; e++ {
+			if j := a.g.Adj[e]; j < cols {
+				edges = append(edges, ap.Edge[T]{U: i, V: j, Cost: a.c[e]})
+			}
+		}
+	}
+	return problem[T]{rows: a.n, cols: cols, edges: edges}
 }
 
 // copy shares the graph and costs, which are never modified, and clones the
@@ -1086,6 +1328,9 @@ func (a *sparse[T]) copy() kernel[T] {
 		maxT:       a.maxT,
 		n:          a.n,
 		cols:       a.cols,
+		pool:       a.pool,
+		poolFree:   a.poolFree,
+		delta:      a.delta,
 		b:          a.b,
 		l:          a.l,
 		overflow:   a.overflow,

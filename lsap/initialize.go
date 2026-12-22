@@ -151,6 +151,9 @@ func (a *dense[T]) augmentingRowReduction() bool {
 				}
 			}
 
+			if f == a.pool {
+				break // The row stays free; see poolStart.
+			}
 			j, tie := f, false
 			if uf < us {
 				vf, ok := intmath.Sub(a.a[i][f], us)
@@ -163,6 +166,9 @@ func (a *dense[T]) augmentingRowReduction() bool {
 				if a.fBar[f] >= 0 {
 					j = s
 				}
+			}
+			if j == a.pool {
+				break
 			}
 
 			r := a.fBar[j]
@@ -185,26 +191,138 @@ func (a *dense[T]) augmentingRowReduction() bool {
 // does. If a dual price would leave the margin, it starts again from
 // rowReduction alone. It expects u and v to be 0, and f and fBar to be −1.
 //
-// As a departure from the source, which runs Augmenting_row_reduction after
-// column reduction and Reduction_transfer on a square matrix, it runs here
-// after row reduction on a rectangular one. It still keeps every free column
-// at price 0, as path needs (see solve): it lowers v[j] only for the column j
-// it assigns, and assigned columns stay assigned. One pass solves the rectangular benchmarks 7–41%
+// This is how Bijsterbosch and Volgenant ([99] §2) describe RJV, Volgenant's
+// rectangular LAPJV (book reference [677]): column reduction is dropped, as it
+// doesn't give an equivalent problem when not every column is assigned;
+// Reduction_transfer is void, since every row is still free; and
+// Augmenting_row_reduction runs from v = 0, which leaves every free column at
+// price 0 and the others at most 0. It lowers v[j] only for the column j it
+// assigns, and assigned columns stay assigned, so path's rule holds (see
+// solve). As a departure, RJV starts Augmenting_row_reduction from v = 0 with
+// every row free; here rowReduction first assigns each row it can to a
+// column of reduced cost 0. And where the improved RJVI of [99] §2 runs two
+// passes, this runs one, which solves the rectangular benchmarks 7–41%
 // faster than rowReduction alone; see bench/RESULTS.md.
+//
+// A problem with a pool starts from poolStart instead, and then runs
+// Augmenting_row_reduction on the k rows that poolStart leaves free, as
+// Bijsterbosch and Volgenant's kRJVI does ([99] §3, once rather than twice).
+// The pool is one of the row's columns there, at reduced cost δ − v_p = B
+// (see poolStart), like the single dummy job of cost ρ+ that [99] §3 adds
+// for that procedure; a row whose best column it is stays free, as in [99],
+// and its price stays put. Against poolStart alone, it is up to 20% faster on
+// the k-cardinality benchmarks and never separately slower; see
+// bench/RESULTS.md.
 func (a *dense[T]) initializeRect() {
+	if a.pool >= 0 {
+		if a.poolStart(); a.overflow {
+			return
+		}
+		if a.augmentingRowReduction() && a.setRowPrices() {
+			return
+		}
+		a.clear()
+		a.poolStart()
+		return
+	}
 	if a.rowReduction(); a.overflow {
 		return
 	}
 	if a.augmentingRowReduction() && a.setRowPrices() {
 		return
 	}
+	a.clear()
+	a.rowReduction()
+}
+
+// clear unassigns every row, emptying the pool if any, and sets every dual
+// price to 0.
+func (a *dense[T]) clear() {
 	for i := range a.n {
+		if a.pool >= 0 && a.f[i] == a.pool {
+			a.poolFree++
+		}
 		a.u[i], a.f[i] = 0, -1
 	}
 	for j := range a.cols {
 		a.v[j], a.fBar[j] = 0, -1
 	}
-	a.rowReduction()
+}
+
+// poolStart starts a problem with a pool, of capacity s − k for s rows, with
+// the start of Bijsterbosch and Volgenant ([99] §3), which takes the choice
+// of rows from Volgenant's refined transformation ([679] §2): the s − k rows
+// with the largest row minima go to the dummies, and the k with the smallest
+// stay free. Here ρ[i] is row i's smallest real cost, over the columns that
+// no other row requires; among rows with equal ρ[i], the lower ones go to the
+// pool first. It skips required rows, which restart has already assigned,
+// and expects every other row to be unassigned, the real columns' prices to
+// be 0, and the pool to be empty.
+//
+// In [99] §3 each dummy column has its own price, the negated row minimum of
+// the row assigned to it, with dummy costs of 0. Here the dummies are one
+// column, whose single price is set by the smallest minimum B among the
+// pooled rows: each pooled row gets u[i] = B and the pool v_p = δ − B ≤ 0, so
+// every pool edge has reduced cost 0, and every real edge of a pooled row
+// c − B ≥ ρ[i] − B ≥ 0. Each free row gets u[i] = ρ[i] ≤ B, which keeps its
+// pool edge's reduced cost, B − ρ[i], nonnegative, and takes the lowest
+// free column of reduced cost 0, if any, as in rowReduction. If the pool
+// doesn't fill, which happens only if more than k rows are required, every
+// row that isn't required goes into it, the pool keeps the free price 0, and
+// B = δ.
+//
+// As a departure from the source, poolStart falls back to B = δ, giving each
+// free row u[i] = min(ρ[i], δ) = δ, if B or δ − B is outside the margin, so
+// that the start itself never causes ap.ErrOverflow where row reduction to
+// the pool alone wouldn't. It sets overflow, and stops, if a price it sets is
+// still outside the margin.
+func (a *dense[T]) poolStart() {
+	pool, fixRow := a.pool, a.fixRow // fixRow is nil if no column is required
+	rows := a.p[:0]                  // Rows that aren't required; p is scratch until path
+	for i, row := range a.a {
+		if a.fixCol != nil && a.fixCol[i] >= 0 {
+			continue
+		}
+		// Some real column is not required, since there are at least as
+		// many real columns as rows, and row i isn't required.
+		first := true
+		var rho T
+		for j, cij := range row[:pool] {
+			if (first || cij < rho) && (fixRow == nil || fixRow[j] < 0) {
+				first, rho = false, cij
+			}
+		}
+		a.u[i] = rho // ρ[i], until it is replaced below
+		rows = append(rows, i)
+	}
+	in, bound := poolBound(rows, a.u, a.poolFree, a.delta, a.inMargin) // in: rows that go into the pool
+	if !a.inMargin(bound) {
+		a.overflow = true
+		return
+	}
+	for _, i := range rows[:in] {
+		a.f[i], a.u[i] = pool, bound
+	}
+	a.poolFree -= in
+	a.v[pool] = a.delta - bound
+
+	for _, i := range rows[in:] {
+		rho := a.u[i]
+		if rho > bound {
+			a.u[i] = bound
+			continue
+		}
+		if !a.inMargin(rho) {
+			a.overflow = true
+			return
+		}
+		for j, cij := range a.a[i][:pool] {
+			if cij == rho && a.fBar[j] < 0 && (fixRow == nil || fixRow[j] < 0) {
+				a.f[i], a.fBar[j] = j, i
+				break
+			}
+		}
+	}
 }
 
 // setRowPrices sets u[i] = a[i][f[i]] − v[f[i]] for each assigned row, and the
@@ -241,7 +359,8 @@ func (a *dense[T]) setRowPrices() bool {
 // Column reduction, which starts a square problem (see preprocess and
 // initializePhase1), would set a free column's price to its column minimum,
 // so a rectangular problem starts from the row reduction of Basic_preprocessing
-// (book §4.1.2, Algorithm 4.1) instead.
+// (book §4.1.2, Algorithm 4.1) instead. A problem with a pool starts from
+// poolStart.
 func (a *dense[T]) rowReduction() {
 	fixRow := a.fixRow // nil if no column is required
 	for i, row := range a.a {
@@ -261,7 +380,10 @@ func (a *dense[T]) rowReduction() {
 		}
 		a.u[i] = ui
 		for j, cij := range row {
-			if cij == ui && a.fBar[j] < 0 && (fixRow == nil || fixRow[j] < 0) {
+			if cij != ui || (fixRow != nil && fixRow[j] >= 0) {
+				continue
+			}
+			if a.fBar[j] < 0 {
 				a.f[i], a.fBar[j] = j, i
 				break
 			}
