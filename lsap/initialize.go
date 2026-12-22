@@ -1,11 +1,6 @@
 package lsap
 
-import (
-	"cmp"
-	"slices"
-
-	"github.com/ryanjoneil/ap/internal/intmath"
-)
+import "github.com/ryanjoneil/ap/internal/intmath"
 
 // initialize finds a partial assignment and feasible dual prices that satisfy
 // complementary slackness. It uses Jonker and Volgenant's preprocessing (see
@@ -300,16 +295,7 @@ func (a *dense[T]) poolStart() {
 		a.u[i] = rho // ρ[i], until it is replaced below
 		rows = append(rows, i)
 	}
-	slices.SortStableFunc(rows, func(x, y int) int { return cmp.Compare(a.u[y], a.u[x]) })
-
-	in := min(a.poolFree, len(rows)) // Rows that go into the pool
-	bound := a.delta
-	if in > 0 && in == a.poolFree {
-		b := a.u[rows[in-1]]
-		if vp, ok := intmath.Sub(a.delta, b); ok && a.inMargin(b) && a.inMargin(vp) {
-			bound = b
-		}
-	}
+	in, bound := poolBound(rows, a.u, a.poolFree, a.delta, a.inMargin) // in: rows that go into the pool
 	if !a.inMargin(bound) {
 		a.overflow = true
 		return

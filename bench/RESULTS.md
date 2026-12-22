@@ -541,9 +541,23 @@ back in v0.9.0's shape, which removes the first version's Machol–Wien
 
 The two `qap` slowdowns above 2% persist under the [Small differences](README.md#small-differences)
 procedure, six builds of each version with `-ldflags=-randlayout=1` to `6`, two
-runs each: means of 2.82 and 2.89 ms (+2.3%) for uniform n = 9, and 98.3 and
-100.5 ms (+2.3%) for uniform n = 12, with the builds' ranges overlapping. They
-are not from the change of orientation: the same procedure against the
-branch before it (52816f3) gives 2.90 and 2.88 ms (−0.4%), and 101.1 and
-100.5 ms (−0.6%). So the gap predates it; #94 already measured +1.4% to
-+1.7% there. Where it comes from is not measured here.
+runs each, but the gap was already there before this PR. Means of the 12 runs,
+in milliseconds, against `v0.9.0` and against this PR's base (the #96 branch,
+2d9260b), after the pool helpers were shared between the kernels (load average
+0.4 to 2.5):
+
+| benchmark | v0.9.0 | base | #98 | #98 / base | #98 / v0.9.0 | base / v0.9.0 |
+|---|---|---|---|---|---|---|
+| uniform, n = 9 | 2.83 | 2.89 | 2.91 | +0.7% | +2.9% | +2.2% |
+| grid, n = 9 | 1.04 | 1.06 | 1.07 | +0.5% | +2.1% | +1.6% |
+| uniform, n = 12 | 98.7 | 101 | 101 | −0.1% | +1.8% | +1.9% |
+| grid, n = 12 | 61.1 | 62.3 | 62.8 | +0.9% | +2.8% | +1.9% |
+
+Against the base, no difference is separated (every build's range overlaps
+the other's), so this PR adds at most about a point. The rest, about 2%,
+came with the rectangular PRs.
+
+The shared pool helpers were also timed against the commit before them on the
+native k-cardinality cases above, three alternating runs: from −9.4% to +0.9%,
+the separated ones all but one faster (dense uniform 1,000 × 2,000, k = 100,
++0.9%).

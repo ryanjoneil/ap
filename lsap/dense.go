@@ -52,10 +52,10 @@ import (
 // not give an equivalent problem, Augmenting_row_reduction from v = 0, and
 // then augmentation, keeping every free column at price 0 and the others at
 // most 0. Lawler's algorithm solves an n×cols problem unchanged under that
-// rule; see solve's comment. Crouse (2016) and SciPy use the same rule (see
-// doc.go). A square problem is initialized and solved exactly as before. A
-// rectangular one starts from initializeRect, and after a fix that frees a
-// column with a price other than 0, re-solves from scratch (see restart).
+// rule; see solve's comment. See also Crouse (2016), in doc.go. A square
+// problem is initialized and solved exactly as before. A rectangular one
+// starts from initializeRect, and after a fix that frees a column with a
+// price other than 0, re-solves from scratch (see restart).
 //
 // Departure from the source: the kernel can solve the k-cardinality LSAP
 // (book §5.4.2), which asks for exactly k < s = min(n, m) pairs of an n×m
@@ -392,16 +392,7 @@ func (a *dense[T]) assign() ([]int, error) {
 	}
 	a.z = z
 
-	p := make([]int, a.n)
-	copy(p, a.f)
-	if a.pool >= 0 {
-		for i, j := range p {
-			if j == a.pool {
-				p[i] = -1
-			}
-		}
-	}
-	return p, nil
+	return matchOf(a.f, a.pool), nil
 }
 
 func (a *dense[T]) cost() T {
@@ -419,23 +410,12 @@ func (a *dense[T]) cost() T {
 // that minus (s − k)·δ, the cost of the real pairs. None of these overflows:
 // u[i], v_p and v[j] lie in the margin, and |δ| ≤ a0.
 func (a *dense[T]) dualPrices() (u, v []T, w T) {
-	if a.pool < 0 {
-		return append([]T(nil), a.u...), append([]T(nil), a.v...), 0
-	}
-	vp := a.v[a.pool]
-	u = make([]T, a.n)
-	for i, x := range a.u {
-		u[i] = x + vp - a.delta
-	}
-	return u, append([]T(nil), a.v[:a.pool]...), a.delta - vp
+	return kDuals(a.u, a.v, a.pool, a.delta)
 }
 
 // realCols returns the number of columns, without the pool.
 func (a *dense[T]) realCols() int {
-	if a.pool >= 0 {
-		return a.pool
-	}
-	return a.cols
+	return realCols(a.cols, a.pool)
 }
 
 // inRange reports whether (i, j) is an edge of the caller's problem, which

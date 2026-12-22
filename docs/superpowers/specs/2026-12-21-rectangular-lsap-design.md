@@ -148,7 +148,7 @@ then becomes assigned. Assigned columns stay assigned. So free columns stay at 0
 and assigned ones at ≤ 0, as the dual above needs. This is Volgenant's
 rectangular LAPJV, RJV ([677], as Bijsterbosch and Volgenant describe it in [99]
 §2: no column reduction, Augmenting_row_reduction from v = 0, free jobs at price
-0, v ≤ 0). Crouse (2016) and SciPy use the same rule.
+0, v ≤ 0). See also Crouse (2016).
 
 - **Initialization for non-square problems:** column reduction sets a free
   column's price to its column minimum, which breaks the rule. So non-square

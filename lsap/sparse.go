@@ -1,10 +1,8 @@
 package lsap
 
 import (
-	"cmp"
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/ryanjoneil/ap"
 	"github.com/ryanjoneil/ap/internal/graph"
@@ -649,16 +647,7 @@ func (a *sparse[T]) poolStart() {
 		a.u[i] = rho
 		rows = append(rows, i)
 	}
-	slices.SortStableFunc(rows, func(x, y int) int { return cmp.Compare(a.u[y], a.u[x]) })
-
-	in := min(a.poolFree, len(rows)) // Rows that go into the pool
-	bound := a.delta
-	if in > 0 && in == a.poolFree {
-		b := a.u[rows[in-1]]
-		if vp, ok := intmath.Sub(a.delta, b); ok && a.inMargin(b) && a.inMargin(vp) {
-			bound = b
-		}
-	}
+	in, bound := poolBound(rows, a.u, a.poolFree, a.delta, a.inMargin) // in: rows that go into the pool
 	if !a.inMargin(bound) {
 		a.overflow = true
 		a.scanned = rows[:0]
@@ -895,16 +884,7 @@ func (a *sparse[T]) assign() ([]int, error) {
 	}
 	a.z = z
 
-	p := make([]int, a.n)
-	copy(p, a.rowMate)
-	if a.pool >= 0 {
-		for i, j := range p {
-			if j == a.pool {
-				p[i] = -1
-			}
-		}
-	}
-	return p, nil
+	return matchOf(a.rowMate, a.pool), nil
 }
 
 // augment finds a shortest augmenting path from the unassigned row s over
@@ -1118,23 +1098,12 @@ func (a *sparse[T]) cost() T {
 // k-cardinality dual, mapped as the dense kernel's dualPrices does. None of
 // them overflows: u[i], v_p and v[j] lie in the margin, and |δ| ≤ A.
 func (a *sparse[T]) dualPrices() (u, v []T, w T) {
-	if a.pool < 0 {
-		return append([]T(nil), a.u...), append([]T(nil), a.v...), 0
-	}
-	vp := a.v[a.pool]
-	u = make([]T, a.n)
-	for i, x := range a.u {
-		u[i] = x + vp - a.delta
-	}
-	return u, append([]T(nil), a.v[:a.pool]...), a.delta - vp
+	return kDuals(a.u, a.v, a.pool, a.delta)
 }
 
 // realCols returns the number of columns, without the pool.
 func (a *sparse[T]) realCols() int {
-	if a.pool >= 0 {
-		return a.pool
-	}
-	return a.cols
+	return realCols(a.cols, a.pool)
 }
 
 // live returns the index of edge (i, j), or -1 if it is out of range, missing,
