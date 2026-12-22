@@ -79,7 +79,7 @@ func NewSparseRect[T ap.Integer](nU, nV int, edges []ap.Edge[T]) (*LSAP[T], erro
 
 // SetCardinality asks for exactly k pairs. The default, and k < 1, mean
 // min(nU, nV). Like Reset, it drops fixes and the current solution, since a
-// change of k can change which side the kernel assigns fully. It returns an
+// change of k rebuilds the kernel's pool. It returns an
 // error if k > min(nU, nV), or if the dummy cost δ (see the design) would not
 // fit in T, and then leaves the solver as it was.
 func (a *LSAP[T]) SetCardinality(k int) error
@@ -209,9 +209,12 @@ check it for every k, including negative and all-equal costs.
   How each kernel represents the pool is the builder's call.
 - **Start:** Bijsterbosch and Volgenant ([99] §3) initially assign to the
   dummies the s − k rows with the largest row minima and leave the k rows with
-  the smallest minima free. With v = 0 and v_p = 0, pooled rows get u = δ and
-  free rows their row minimum, which is dual feasible. Whether
-  Augmenting_row_reduction helps on the k free rows is for benchmarks.
+  the smallest minima free. Let B be the smallest row minimum among the
+  pooled rows. With v = 0, v_p = δ − B ≤ 0, pooled rows at u = B and free rows
+  at their row minimum (≤ B), every reduced cost is ≥ 0 and pooled rows are
+  tight on the pool edge. (Amended 2026-12-22: the first text set v_p = 0, which
+  gives free rows a negative reduced cost on the pool edge; Task 5R found it.)
+  One Augmenting_row_reduction pass on the free rows won in benchmarks.
 - **Infeasibility:** if the real edges admit no matching of size k, some
   kernel row can reach neither a real column nor spare pool capacity, and
   `Match` returns `ap.ErrInfeasible`.
