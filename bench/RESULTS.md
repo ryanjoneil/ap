@@ -419,15 +419,20 @@ Medians, in milliseconds. No run is separated. Memory per operation grows by
 ## k-cardinality `lsap` (#98)
 
 Date: 2026-12-22. Code: the #98 branch, which solves the k-cardinality problem
-with a pooled dummy column in both kernels, against `v0.9.0`. Same machine as
-above; Linux 7.0.0-48-generic, go1.27.0. An idle machine (load average 0.1 to
-1.7), at low priority on one pinned core. Five rounds of the square
-benchmarks, alternating the two versions, as for #94 and #96, then five runs
-of the cardinality benchmarks and three of an uncommitted crossover benchmark
-on the new code only:
+by Volgenant's transformation with one pooled dummy column, in both kernels,
+against `v0.9.0`. Same machine as above; Linux 7.0.0-48-generic, go1.27.0. An
+idle machine (load average 1.0 to 2.2), at low priority on one pinned core.
+Five rounds of the square benchmarks, alternating the two versions, as for #94
+and #96, then five runs of the cardinality benchmarks on the new code:
 
     GOMAXPROCS=1 nice -n 19 taskset -c 4 ./new-lsap.test -test.run '^$' \
         -test.bench Cardinality -test.count 1 -test.benchmem
+
+A first version put the larger side in the kernel's rows, with a pool of
+L − k rows; near k = s it was up to 46 times slower than padding (1,023 ms
+against 22.2 for dense uniform 1,000 × 2,000 at k = 999, and 18.5 s for sparse
+10,000 × 100,000 at k = 9,999), because every augmentation rescanned the full
+pool, so it was replaced by the orientation of the papers, below.
 
 ### Native against padding
 
@@ -436,94 +441,109 @@ on the new code only:
 and `Assign` on the square problem of size n + m − k that `padCardinality`
 builds: m − k dummy rows and n − k dummy columns, at cost 0 to every real
 element and prohibitive to each other (left out in the sparse form). Medians
-of 5 runs, in milliseconds; every run of one side was faster than every run
-of the other.
+of 5 runs, in milliseconds; in every case, every run of one side was faster
+than every run of the other.
 
 | class | n × m | k | native | padded | padded / native |
 |---|---|---|---|---|---|
-| uniform | 1,000 × 1,000 | 100 | 86.4 | 246 | 2.8 |
-| uniform | 1,000 × 1,000 | 500 | 199 | 611 | 3.1 |
-| uniform | 1,000 × 1,000 | 999 | 62.8 | 27.8 | **0.44** |
-| uniform | 1,000 × 2,000 | 100 | 186 | 364 | 2.0 |
-| uniform | 1,000 × 2,000 | 500 | 615 | 955 | 1.6 |
-| uniform | 1,000 × 2,000 | 999 | 1,023 | 22.2 | **0.022** |
-| geometric | 1,000 × 1,000 | 100 | 89.2 | 286 | 3.2 |
-| geometric | 1,000 × 1,000 | 500 | 212 | 670 | 3.2 |
-| geometric | 1,000 × 1,000 | 999 | 111 | 94.1 | **0.85** |
-| geometric | 1,000 × 2,000 | 100 | 186 | 477 | 2.6 |
-| geometric | 1,000 × 2,000 | 500 | 617 | 1,141 | 1.8 |
-| geometric | 1,000 × 2,000 | 999 | 1,057 | 23.3 | **0.022** |
-| sparse uniform, 10 edges per row | 1,000 × 2,000 | 100 | 9.21 | 951 | 103 |
-| sparse uniform, 10 edges per row | 1,000 × 2,000 | 500 | 35.4 | 2,508 | 71 |
-| sparse uniform, 10 edges per row | 1,000 × 2,000 | 999 | 64.8 | 71.7 | 1.1 |
-| sparse uniform, 10 edges per row | 10,000 × 100,000 | 1,000 | 1,766 | — | — |
-| sparse uniform, 10 edges per row | 10,000 × 100,000 | 5,000 | 8,630 | — | — |
-| sparse uniform, 10 edges per row | 10,000 × 100,000 | 9,999 | 18,510 | — | — |
+| uniform | 1,000 × 1,000 | 100 | 18.8 | 229 | 12 |
+| uniform | 1,000 × 1,000 | 500 | 59.6 | 547 | 9.2 |
+| uniform | 1,000 × 1,000 | 999 | 50.4 | 27.8 | **0.55** |
+| uniform | 1,000 × 2,000 | 100 | 15.7 | 352 | 22 |
+| uniform | 1,000 × 2,000 | 500 | 55.3 | 863 | 16 |
+| uniform | 1,000 × 2,000 | 999 | 16.3 | 22.6 | 1.4 |
+| geometric | 1,000 × 1,000 | 100 | 20.3 | 261 | 13 |
+| geometric | 1,000 × 1,000 | 500 | 75.4 | 596 | 7.9 |
+| geometric | 1,000 × 1,000 | 999 | 105 | 93.0 | **0.89** |
+| geometric | 1,000 × 2,000 | 100 | 20.7 | 457 | 22 |
+| geometric | 1,000 × 2,000 | 500 | 64.6 | 1,039 | 16 |
+| geometric | 1,000 × 2,000 | 999 | 19.9 | 23.7 | 1.2 |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 100 | 0.951 | 948 | 998 |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 500 | 3.26 | 2,505 | 768 |
+| sparse uniform, 10 edges per row | 1,000 × 2,000 | 999 | 0.776 | 70.7 | 91 |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 1,000 | 19.5 | — | — |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 5,000 | 97.3 | — | — |
+| sparse uniform, 10 edges per row | 10,000 × 100,000 | 9,999 | 11.2 | — | — |
 
-Native loses at k = s − 1 in every dense case, by up to 46 times. The design
-expected this: row reduction fills the pool first, since δ is below every real
-cost, and then each of the k augmentations labels the full pool and scans its
-L − k rows. Native is also far slower than the same problem at k = s, which
-has no pool: 6.86 ms for dense uniform 1,000 × 2,000 (see #94) against 1,023
-ms at k = 999, and 4.17 ms for sparse 10,000 × 100,000 (see #96) against 18.5
-s at k = 9,999. The padded 10,000 × 100,000 case is left out: its dummy rows
-alone would need about 10¹⁰ edges.
+Native wins everywhere but on the square 1,000 × 1,000 problems at
+k = s − 1, where padding gives a square problem of size 1,001 that starts from
+Jonker and Volgenant's full preprocessing, and native loses by 1.8 times
+(uniform) and 1.1 times (geometric). The padded 10,000 × 100,000 cases are
+left out: their dummy rows alone would need about 10¹⁰ edges.
 
-Where native starts to lose, from the crossover benchmark, uniform class,
-medians of 3 runs in milliseconds:
+### The start
 
-| n × m | k | dense native | dense padded | sparse native | sparse padded |
-|---|---|---|---|---|---|
-| 1,000 × 1,000 | 700 | 190 | 519 | | |
-| 1,000 × 1,000 | 800 | 153 | 395 | | |
-| 1,000 × 1,000 | 900 | 102 | 214 | | |
-| 1,000 × 1,000 | 950 | 74.0 | 112 | | |
-| 1,000 × 1,000 | 990 | 62.6 | 60.9 | | |
-| 1,000 × 2,000 | 700 | 768 | 888 | 45.5 | 2,668 |
-| 1,000 × 2,000 | 800 | 807 | 829 | 50.4 | 2,659 |
-| 1,000 × 2,000 | 900 | 910 | 699 | 56.3 | 2,523 |
-| 1,000 × 2,000 | 950 | 937 | 642 | 60.0 | 2,455 |
-| 1,000 × 2,000 | 990 | 1,013 | 624 | 63.7 | 2,383 |
+Native runs only, three alternating runs of each build on the cases above
+(load average 0.4 to 1.9), medians in milliseconds. "Row reduction" is the first version's start: every
+row at u = δ, its smallest cost, and the pool filled in row order.
+"Bijsterbosch–Volgenant" pools the s − k rows with the largest row minima
+([99] §3; see `poolStart`). "+ ARR" adds one pass of Augmenting_row_reduction
+on the other k rows.
 
-Dense native loses from between k = 0.8·s and 0.9·s at 1,000 × 2,000, where
-k = 800 is a tie, and from about k = 0.99·s at 1,000 × 1,000. Sparse native wins at every k measured. Which rule to adopt is
-open; see #98.
+| case | k | row reduction | B–V | B–V + ARR |
+|---|---|---|---|---|
+| dense uniform 1,000 × 1,000 | 100 | 98.7 | 18.3 | 18.3 |
+| dense uniform 1,000 × 1,000 | 500 | 225 | 58.9 | 54.0 |
+| dense uniform 1,000 × 1,000 | 999 | 61.4 | 62.9 | 51.2 |
+| dense uniform 1,000 × 2,000 | 100 | 179 | 15.8 | 15.7 |
+| dense uniform 1,000 × 2,000 | 500 | 363 | 57.9 | 56.1 |
+| dense uniform 1,000 × 2,000 | 999 | 28.7 | 20.4 | 16.4 |
+| dense geometric 1,000 × 1,000 | 100 | 102 | 20.1 | 20.2 |
+| dense geometric 1,000 × 1,000 | 500 | 238 | 71.5 | 68.1 |
+| dense geometric 1,000 × 1,000 | 999 | 109 | 116 | 106 |
+| dense geometric 1,000 × 2,000 | 100 | 175 | 20.7 | 20.7 |
+| dense geometric 1,000 × 2,000 | 500 | 391 | 70.5 | 64.7 |
+| dense geometric 1,000 × 2,000 | 999 | 30.4 | 22.8 | 20.2 |
+| sparse 1,000 × 2,000 | 100 | 11.0 | 0.949 | 0.946 |
+| sparse 1,000 × 2,000 | 500 | 26.1 | 3.24 | 3.18 |
+| sparse 1,000 × 2,000 | 999 | 0.848 | 0.830 | 0.768 |
+| sparse 10,000 × 100,000 | 1,000 | 1,812 | 19.9 | 19.9 |
+| sparse 10,000 × 100,000 | 5,000 | 3,864 | 98.0 | 96.9 |
+| sparse 10,000 × 100,000 | 9,999 | 11.2 | 10.5 | 10.4 |
+
+The Bijsterbosch–Volgenant start is up to 90 times faster than row reduction,
+and adding Augmenting_row_reduction is up to 20% faster again, with no case
+where it is separately slower. Both are kept.
 
 ### Square problems against v0.9.0
 
 Medians of 5 alternating runs, in milliseconds. "Separate" means every run of
-one version was faster than every run of the other.
+one version was faster than every run of the other. The dense `path` loop is
+back in v0.9.0's shape, which removes the first version's Machol–Wien
+(+11%) and `klsap` (+4–7%) slowdowns.
 
 | benchmark | v0.9.0 | #98 | change | separate |
 |---|---|---|---|---|
-| `DenseUniform100` | 0.139 | 0.138 | −0.4% | no |
-| `DenseUniform1K` | 18.5 | 17.7 | −4.4% | yes |
-| `DenseIncremental1Kx100` | 133 | 119 | −10.7% | yes |
-| `DenseCopy1Kx1K` | 32.4 | 31.9 | −1.8% | yes |
-| `LargeDense`, uniform, n = 1,000 | 18.5 | 17.7 | −4.1% | yes |
-| `LargeDense`, uniform, n = 5,000 | 876 | 825 | −5.8% | yes |
-| `LargeDense`, geometric, n = 1,000 | 93.4 | 90.0 | −3.7% | yes |
-| `LargeDense`, geometric, n = 5,000 | 7,157 | 6,983 | −2.4% | no |
-| `LargeDense`, two-cost, n = 1,000 | 10.0 | 9.75 | −2.8% | yes |
-| `LargeDense`, two-cost, n = 5,000 | 304 | 286 | −5.9% | no |
-| `LargeDense`, Machol–Wien, n = 1,000 | 1,625 | 1,815 | **+11.6%** | yes |
-| `LargeDense`, Machol–Wien, n = 2,000 | 12,980 | 14,410 | **+11.0%** | yes |
-| `klsap` `Dense`, n = 100, k = 10 | 12.5 | 13.0 | **+4.4%** | yes |
-| `klsap` `Dense`, n = 100, k = 100 | 113 | 118 | **+4.2%** | yes |
-| `klsap` `Dense`, n = 1,000, k = 10 | 6,384 | 6,803 | **+6.6%** | yes |
-| `qap` `Assign`, uniform, n = 9 | 2.81 | 2.89 | +3.1% | no |
-| `qap` `Assign`, grid, n = 9 | 1.04 | 1.06 | +1.6% | no |
-| `qap` `Assign`, uniform, n = 12 | 98.6 | 101 | +2.1% | no |
-| `qap` `Assign`, grid, n = 12 | 61.1 | 62.1 | +1.7% | yes |
-| `SparseUniform10K` | 57.3 | 57.8 | +0.9% | no |
-| `SparseIncremental10Kx100` | 219 | 222 | +1.0% | yes |
-| `LargeSparse`, uniform, n = 100,000 | 1,625 | 1,649 | +1.5% | yes |
-| `LargeSparse`, geometric, n = 100,000 | 1,900 | 1,911 | +0.6% | no |
-| `LargeSparse`, two-cost, n = 100,000 | 48,410 | 49,260 | +1.7% | yes |
+| `DenseUniform100` | 0.140 | 0.139 | −0.3% | no |
+| `DenseUniform1K` | 18.6 | 17.8 | −4.4% | yes |
+| `DenseIncremental1Kx100` | 131 | 119 | −9.6% | yes |
+| `DenseCopy1Kx1K` | 32.5 | 31.8 | −2.2% | yes |
+| `LargeDense`, uniform, n = 1,000 | 18.6 | 17.8 | −4.4% | yes |
+| `LargeDense`, uniform, n = 5,000 | 865 | 823 | −4.8% | yes |
+| `LargeDense`, geometric, n = 1,000 | 93.5 | 88.6 | −5.1% | yes |
+| `LargeDense`, geometric, n = 5,000 | 7,134 | 6,890 | −3.4% | yes |
+| `LargeDense`, two-cost, n = 1,000 | 10.1 | 10.3 | +1.8% | yes |
+| `LargeDense`, two-cost, n = 5,000 | 305 | 306 | +0.1% | no |
+| `LargeDense`, Machol–Wien, n = 1,000 | 1,619 | 1,644 | +1.5% | yes |
+| `LargeDense`, Machol–Wien, n = 2,000 | 13,000 | 13,230 | +1.8% | no |
+| `klsap` `Dense`, n = 100, k = 10 | 12.5 | 12.5 | 0.0% | no |
+| `klsap` `Dense`, n = 100, k = 100 | 113 | 114 | +0.6% | no |
+| `klsap` `Dense`, n = 1,000, k = 10 | 6,370 | 5,890 | −7.5% | yes |
+| `qap` `Assign`, uniform, n = 9 | 2.84 | 2.91 | +2.5% | yes |
+| `qap` `Assign`, grid, n = 9 | 1.04 | 1.05 | +0.8% | no |
+| `qap` `Assign`, uniform, n = 12 | 98.3 | 101 | +2.2% | yes |
+| `qap` `Assign`, grid, n = 12 | 61.3 | 62.5 | +2.0% | no |
+| `SparseUniform10K` | 57.5 | 58.0 | +0.9% | no |
+| `SparseIncremental10Kx100` | 220 | 222 | +1.0% | yes |
+| `LargeSparse`, uniform, n = 100,000 | 1,640 | 1,655 | +0.9% | no |
+| `LargeSparse`, geometric, n = 100,000 | 1,914 | 1,930 | +0.8% | no |
+| `LargeSparse`, two-cost, n = 100,000 | 49,260 | 49,480 | +0.5% | no |
 
-The slowdowns in bold are all in the dense kernel. #94 measured the same
-benchmarks within 3.4% of v0.9.0; since then the dense kernel has changed in
-#94's review fixes and in #98's pool, which restructured the loop in `path`
-and made `remove` log each removed cost for `original`. Which change causes
-them is not yet established, and they are unresolved; see #98.
-
+The two `qap` slowdowns above 2% persist under the [Small differences](README.md#small-differences)
+procedure, six builds of each version with `-ldflags=-randlayout=1` to `6`, two
+runs each: means of 2.82 and 2.89 ms (+2.3%) for uniform n = 9, and 98.3 and
+100.5 ms (+2.3%) for uniform n = 12, with the builds' ranges overlapping. They
+are not from the change of orientation: the same procedure against the
+branch before it (52816f3) gives 2.90 and 2.88 ms (−0.4%), and 101.1 and
+100.5 ms (−0.6%). So the gap predates it; #94 already measured +1.4% to
++1.7% there. Where it comes from is not measured here.
