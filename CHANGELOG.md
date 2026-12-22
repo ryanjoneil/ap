@@ -35,6 +35,12 @@ Added:
   `Assignment`, so strict-mypy callers of `lbap` and `klsap` need to narrow
   it, though it is never None there.
 
+Fixed:
+
+* #102: `qap` was about 3% slower than in v0.9.0, because `LSAP.ReducedCost`
+  and `LSAP.Assign` no longer inlined, and two checks for the k-cardinality
+  pool sat on the square path. It is now within about 1% of v0.9.0.
+
 ## v0.9.0
 
 Changed:

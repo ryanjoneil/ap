@@ -421,7 +421,9 @@ func (a *dense[T]) realCols() int {
 // inRange reports whether (i, j) is an edge of the caller's problem, which
 // excludes the pool.
 func (a *dense[T]) inRange(i, j int) bool {
-	return i >= 0 && i < a.n && j >= 0 && j < a.realCols()
+	// The pool, if any, is the last column, so this is j < realCols(), without
+	// realCols' branch, which costs ReducedCost's hot callers.
+	return i >= 0 && i < a.n && j >= 0 && j < a.cols && j != a.pool
 }
 
 // blocked reports whether edge (i, j) is unavailable because row i or column

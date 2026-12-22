@@ -561,3 +561,29 @@ The shared pool helpers were also timed against the commit before them on the
 native k-cardinality cases above, three alternating runs: from −9.4% to +0.9%,
 the separated ones all but one faster (dense uniform 1,000 × 2,000, k = 100,
 +0.9%).
+
+## `qap` on the square `lsap` path (#102)
+
+Date: 2026-12-22. `qap`'s `BenchmarkAssign` calls `LSAP.ReducedCost` about m²
+times per search node. A bisect over v0.10's merges, six builds per version
+with `-ldflags=-randlayout=1` to `6` and two runs each (see
+[Small differences](README.md#small-differences)), one pinned core, load
+average below 2.6, found two causes:
+
+- #94: the transposition swap and the square check took `ReducedCost` and
+  `Assign` over Go's inlining budget of 80 (81 and 86). Named results bring
+  them to 75 and 80.
+- #98: `dense.inRange` gained a branch on the pool, through `realCols`, and
+  `assign` copied its result with `slices.Clone`, which goes through
+  `growslice`. `inRange` now tests `j < cols && j != pool`, and the copy uses
+  `make` and `copy`.
+
+Means of the 12 runs against `v0.9.0`, uniform costs:
+
+| version | n = 9 | n = 12 |
+|---|---|---|
+| #97 merged, before | +1.9% | +2.7% |
+| #97 with the inlining fix | +0.7% | +0.9% |
+| #98 with the inlining fix | +2.6% to +3.0% | +2.3% to +2.9% |
+| #98 with both fixes | +0.9% | +1.0% |
+
