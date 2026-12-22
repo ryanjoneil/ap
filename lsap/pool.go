@@ -24,7 +24,10 @@ func realCols(cols, pool int) int {
 // matchOf returns a fresh copy of mate, the column of each row, with every
 // row in the pool reported as unassigned, −1.
 func matchOf(mate []int, pool int) []int {
-	p := slices.Clone(mate)
+	// make and copy, not slices.Clone: Clone's append goes through growslice,
+	// which costs qap's search, which solves once per node, about 0.5%.
+	p := make([]int, len(mate))
+	copy(p, mate)
 	if pool >= 0 {
 		for i, j := range p {
 			if j == pool {
