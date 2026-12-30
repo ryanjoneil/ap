@@ -1,6 +1,6 @@
 # ap: Change Log
 
-## v0.10.0 (unreleased)
+## v0.10.0
 
 Added:
 
