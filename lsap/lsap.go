@@ -301,17 +301,19 @@ func (a *LSAP[T]) SetCardinality(k int) error {
 // conflicting Fix. If the fixes, or edges missing from a sparse solver, leave
 // no feasible assignment, and proving that would overflow T, Assign may
 // return ap.ErrOverflow instead of ap.ErrInfeasible.
-func (a *LSAP[T]) Assign() (ap.Permutation, error) {
+func (a *LSAP[T]) Assign() (p ap.Permutation, err error) {
+	// The named results keep Assign within Go's inlining budget.
 	if a.nU != a.nV || a.card != a.nU {
 		return nil, ap.ErrInfeasible
 	}
-	return a.k.assign()
+	p, err = a.k.assign()
+	return
 }
 
 // Match solves, and returns m with m[u] = the column assigned to row u, or −1
-// if row u is unassigned. It works for every problem, and for a square one with the
-// default cardinality it returns what Assign does. It returns [ap.ErrInfeasible] and
-// [ap.ErrOverflow] as Assign does.
+// if row u is unassigned. It works for every problem, and for a square one
+// with the default cardinality it returns what Assign does. It returns
+// [ap.ErrInfeasible] and [ap.ErrOverflow] as Assign does.
 func (a *LSAP[T]) Match() ([]int, error) {
 	f, err := a.k.assign()
 	if err != nil || !a.transposed {
@@ -373,11 +375,14 @@ func (a *LSAP[T]) DualPrices() ap.DualPrices[T] {
 //	if rc, ok := a.ReducedCost(u, v); ok && a.Cost()+rc > p {
 //	    a.Fix(u, v, false)
 //	}
-func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
+func (a *LSAP[T]) ReducedCost(u, v int) (rc T, ok bool) {
+	// The named results keep ReducedCost within Go's inlining budget, which
+	// matters to callers like qap that call it O(n²) times per solve.
 	if a.transposed {
 		u, v = v, u
 	}
-	return a.k.reducedCost(u, v)
+	rc, ok = a.k.reducedCost(u, v)
+	return
 }
 
 // Fix forbids edge (u, v) in every later solve if value is false,
