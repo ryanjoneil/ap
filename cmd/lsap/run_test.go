@@ -51,7 +51,7 @@ func TestDual(t *testing.T) {
 }
 
 func TestInvalid(t *testing.T) {
-	for _, in := range []string{`[[1,2]]`, `[[1],[2,3]]`, `{"n":0,"edges":[]}`, `nope`} {
+	for _, in := range []string{`[[1],[2,3]]`, `{"n":0,"edges":[]}`, `nope`} {
 		code, out, errOut := runString(nil, in)
 		if code != 1 || out != "" || !strings.HasPrefix(errOut, "lsap: ") {
 			t.Errorf("%q: %d %q %q", in, code, out, errOut)
@@ -79,5 +79,53 @@ func TestBadFlag(t *testing.T) {
 	if code != 1 || out != "" || !strings.HasPrefix(errOut, "lsap: flag provided but not defined: -bogus\n") ||
 		strings.Count(errOut, "Usage") != 1 {
 		t.Errorf("%d %q %q", code, out, errOut)
+	}
+}
+
+func TestRect(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		in   string
+		want []string
+	}{
+		{nil, `[[3,1,2]]`, []string{`"cost":1,"matching":[1]`}},
+		{[]string{"-k", "1", "-dual"}, `[[-1,-1],[-1,-1]]`, []string{`"cost":-1`, `"w":-1`}},
+		{[]string{"-rc"}, `[[3,1,2]]`, []string{`"rc":[[2,0,1]]`}},
+		{nil, `{"nu":1,"nv":2,"edges":[[0,1,5]]}`, []string{`"matching":[1]`}},
+		{[]string{"-k", "2"}, `{"n":2,"edges":[[0,0,5]]}`, []string{`"status":"infeasible"`}},
+		{[]string{"-k", "1"}, `[[1,2],[3,0]]`, []string{`"cost":0,"matching":[-1,1]`}},
+		{[]string{"-k", "2"}, `[[1,2],[3,0]]`, []string{`"permutation":[0,1]`}},
+	} {
+		code, out, errOut := runString(tc.args, tc.in)
+		if code != 0 {
+			t.Errorf("%v %s: %d %q", tc.args, tc.in, code, errOut)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v %s: %q lacks %s", tc.args, tc.in, out, w)
+			}
+		}
+	}
+}
+
+func TestMatchingOmitsForms(t *testing.T) {
+	_, out, _ := runString([]string{"-cycles", "-matrix"}, `[[3,1,2]]`)
+	for _, bad := range []string{`"cycles"`, `"permutation"`, `"matrix"`} {
+		if strings.Contains(out, bad) {
+			t.Errorf("%q contains %s", out, bad)
+		}
+	}
+}
+
+func TestBadK(t *testing.T) {
+	for _, k := range []string{"-1", "3"} {
+		code, out, errOut := runString([]string{"-k", k}, `[[1,2],[3,4]]`)
+		if code != 1 || out != "" || !strings.HasPrefix(errOut, "lsap: ") {
+			t.Errorf("-k %s: %d %q %q", k, code, out, errOut)
+		}
+	}
+	_, _, errOut := runString([]string{"-k", "-1"}, `[[1,2],[3,4]]`)
+	if !strings.Contains(errOut, "-k must be at least 0") {
+		t.Errorf("%q", errOut)
 	}
 }

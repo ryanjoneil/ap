@@ -15,8 +15,9 @@ import (
 
 // Costs is a parsed cost matrix, dense or sparse.
 type Costs struct {
-	N     int              // number of rows (and columns)
-	Dense [][]int64        // set for dense input (N = len(Dense)); not checked for squareness
+	N     int              // number of rows
+	NV    int              // number of columns; equals N unless ReadRectCosts read a rectangular problem
+	Dense [][]int64        // set for dense input (N = len(Dense), NV = len(Dense[0])); not checked for rectangularity
 	Edges []ap.Edge[int64] // set for sparse input
 }
 
@@ -49,6 +50,13 @@ type sparseCosts struct {
 	Edges [][]number `json:"edges"`
 }
 
+type sparseRectCosts struct {
+	N     number     `json:"n"`
+	NU    number     `json:"nu"`
+	NV    number     `json:"nv"`
+	Edges [][]number `json:"edges"`
+}
+
 type sparsePairs struct {
 	NU    number     `json:"nu"`
 	NV    number     `json:"nv"`
@@ -65,6 +73,19 @@ type sparsePairs struct {
 // Input that begins with a zero byte is read in the binary format instead,
 // which holds integer costs, so scale must be 0.
 func ReadCosts(r io.Reader, scale float64) (Costs, error) {
+	return readCosts(r, scale, false)
+}
+
+// ReadRectCosts is like ReadCosts, but also accepts rectangular problems: a
+// dense matrix needs only equal-length rows (which the solver checks), a sparse
+// JSON object may give {"nu": NU, "nv": NV, "edges": ...} in place of "n", and
+// a sparse binary problem may have different numbers of rows and columns.
+// Giving both "n" and "nu" or "nv" is an error.
+func ReadRectCosts(r io.Reader, scale float64) (Costs, error) {
+	return readCosts(r, scale, true)
+}
+
+func readCosts(r io.Reader, scale float64, rect bool) (Costs, error) {
 	if err := checkScale(scale); err != nil {
 		return Costs{}, err
 	}
@@ -73,7 +94,7 @@ func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 		return Costs{}, err
 	}
 	if first == magic[0] {
-		return readCostsBinary(br, scale)
+		return readCostsBinary(br, scale, rect)
 	}
 	dec := json.NewDecoder(br)
 	switch first {
@@ -86,15 +107,41 @@ func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 		if err != nil {
 			return Costs{}, err
 		}
-		return Costs{N: len(dense), Dense: dense}, nil
-	case '{':
-		var sp sparseCosts
-		if err := decode(dec, &sp, true); err != nil {
-			return Costs{}, err
+		nv := 0
+		if len(dense) > 0 {
+			nv = len(dense[0])
 		}
-		n, err := integer(sp.N)
-		if err != nil {
-			return Costs{}, fmt.Errorf("n: %w", err)
+		return Costs{N: len(dense), NV: nv, Dense: dense}, nil
+	case '{':
+		var sp sparseRectCosts
+		if rect {
+			if err := decode(dec, &sp, true); err != nil {
+				return Costs{}, err
+			}
+		} else {
+			var sq sparseCosts
+			if err := decode(dec, &sq, true); err != nil {
+				return Costs{}, err
+			}
+			sp = sparseRectCosts{N: sq.N, Edges: sq.Edges}
+		}
+		var n, nv int
+		var err error
+		if sp.NU != "" || sp.NV != "" {
+			if sp.N != "" {
+				return Costs{}, errors.New(`give either "n" or "nu" and "nv"`)
+			}
+			if n, err = integer(sp.NU); err != nil {
+				return Costs{}, fmt.Errorf("nu: %w", err)
+			}
+			if nv, err = integer(sp.NV); err != nil {
+				return Costs{}, fmt.Errorf("nv: %w", err)
+			}
+		} else {
+			if n, err = integer(sp.N); err != nil {
+				return Costs{}, fmt.Errorf("n: %w", err)
+			}
+			nv = n
 		}
 		edges := make([]ap.Edge[int64], len(sp.Edges))
 		for i, e := range sp.Edges {
@@ -115,7 +162,7 @@ func ReadCosts(r io.Reader, scale float64) (Costs, error) {
 			}
 			edges[i] = ap.Edge[int64]{U: u, V: v, Cost: c}
 		}
-		return Costs{N: n, Edges: edges}, nil
+		return Costs{N: n, NV: nv, Edges: edges}, nil
 	}
 	return Costs{}, errors.New("input must be a JSON array (dense) or object (sparse)")
 }

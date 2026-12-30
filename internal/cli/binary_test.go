@@ -26,14 +26,14 @@ func bin(version, kind uint16, rows, cols, edges uint64, payload ...any) string 
 func TestReadCostsBinary(t *testing.T) {
 	got, err := ReadCosts(strings.NewReader(bin(1, 1, 2, 2, 0,
 		[]int64{1, math.MinInt64, math.MaxInt64, -4})), 0)
-	want := Costs{N: 2, Dense: [][]int64{{1, math.MinInt64}, {math.MaxInt64, -4}}}
+	want := Costs{N: 2, NV: 2, Dense: [][]int64{{1, math.MinInt64}, {math.MaxInt64, -4}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("dense: got %v, %v; want %v", got, err, want)
 	}
 
 	got, err = ReadCosts(strings.NewReader(bin(1, 2, 3, 3, 2,
 		[]int64{0, 2}, []int64{1, 0}, []int64{-5, 7})), 0)
-	want = Costs{N: 3, Edges: []ap.Edge[int64]{{U: 0, V: 1, Cost: -5}, {U: 2, V: 0, Cost: 7}}}
+	want = Costs{N: 3, NV: 3, Edges: []ap.Edge[int64]{{U: 0, V: 1, Cost: -5}, {U: 2, V: 0, Cost: 7}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("sparse: got %v, %v; want %v", got, err, want)
 	}
@@ -152,5 +152,21 @@ func TestReadQAPBinary(t *testing.T) {
 	}
 	if _, err := ReadCosts(strings.NewReader(bin(1, 5, 2, 2, 2, a, b)), 0); err == nil {
 		t.Error("ReadCosts accepted a quadratic assignment problem")
+	}
+}
+
+func TestReadRectCostsBinary(t *testing.T) {
+	got, err := ReadRectCosts(strings.NewReader(bin(1, 2, 1, 2, 1,
+		[]int64{0}, []int64{1}, []int64{5})), 0)
+	want := Costs{N: 1, NV: 2, Edges: []ap.Edge[int64]{{U: 0, V: 1, Cost: 5}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("sparse: got %v, %v; want %v", got, err, want)
+	}
+	got, err = ReadRectCosts(strings.NewReader(bin(1, 1, 1, 2, 0, []int64{1, 2})), 0)
+	if err != nil || got.N != 1 || got.NV != 2 {
+		t.Errorf("dense: got %v, %v", got, err)
+	}
+	if _, err := ReadCosts(strings.NewReader(bin(1, 2, 1, 2, 0)), 0); err == nil {
+		t.Error("ReadCosts accepted a rectangular sparse problem")
 	}
 }

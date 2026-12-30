@@ -49,8 +49,9 @@ type header struct {
 	rows, cols, edges int
 }
 
-// readCostsBinary reads a cost matrix in the binary format.
-func readCostsBinary(r io.Reader, scale float64) (Costs, error) {
+// readCostsBinary reads a cost matrix in the binary format. A sparse problem
+// must be square unless rect is set.
+func readCostsBinary(r io.Reader, scale float64, rect bool) (Costs, error) {
 	if scale != 0 {
 		return Costs{}, errBinaryScale
 	}
@@ -59,7 +60,7 @@ func readCostsBinary(r io.Reader, scale float64) (Costs, error) {
 		return Costs{}, err
 	}
 	br := binaryReader{r: r}
-	c := Costs{N: h.rows}
+	c := Costs{N: h.rows, NV: h.cols}
 	if h.kind == kindDenseCosts {
 		if c.Dense, err = br.matrix(h.rows, h.cols); err != nil {
 			return Costs{}, err
@@ -67,7 +68,7 @@ func readCostsBinary(r io.Reader, scale float64) (Costs, error) {
 		return c, br.end()
 	}
 
-	if h.rows != h.cols {
+	if !rect && h.rows != h.cols {
 		return Costs{}, fmt.Errorf("costs must be square: got %d rows and %d columns", h.rows, h.cols)
 	}
 	us, vs, err := br.endpoints(h.edges)

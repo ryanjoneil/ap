@@ -123,7 +123,8 @@ func New[T ap.Integer](costs [][]T) (*LSAP[T], error) {
 //
 // Reset reuses the solver's memory where it can, so solving many small problems
 // with one solver is faster than calling New for each. A solver created with
-// [NewSparse] or [NewSparseRect] becomes a dense one. Copies made earlier are unaffected.
+// [NewSparse] or [NewSparseRect] becomes a dense one. Copies made earlier are
+// unaffected.
 func (a *LSAP[T]) Reset(costs [][]T) error {
 	if len(costs) == 0 || len(costs[0]) == 0 {
 		return errors.New("lsap: empty cost matrix")
@@ -308,8 +309,8 @@ func (a *LSAP[T]) Assign() (ap.Permutation, error) {
 }
 
 // Match solves, and returns m with m[u] = the column assigned to row u, or −1
-// if row u is unassigned. It works for every problem, and for a square one it
-// returns what Assign does. It returns [ap.ErrInfeasible] and
+// if row u is unassigned. It works for every problem, and for a square one with the
+// default cardinality it returns what Assign does. It returns [ap.ErrInfeasible] and
 // [ap.ErrOverflow] as Assign does.
 func (a *LSAP[T]) Match() ([]int, error) {
 	f, err := a.k.assign()
@@ -408,7 +409,11 @@ func (a *LSAP[T]) ReducedCost(u, v int) (T, bool) {
 // rectangular solver, s ≤ L, they are O(s²·L) and O(s·L) if created with New,
 // and O(s·m·log m) and O(m·log m) if created with NewSparseRect, except that a
 // Fix that leaves an element of the larger side unassigned with a dual price
-// other than 0 makes the next solve start again from scratch.
+// other than 0 makes the next solve start again from scratch. Under
+// SetCardinality(k) with k < min(nU, nV), a restart also happens when a
+// required edge takes a row out of the pool while the pool's price is nonzero,
+// and when a Fix frees any column whose price is nonzero, even in a square
+// problem, which has no larger side.
 func (a *LSAP[T]) Fix(u, v int, value bool) {
 	if a.transposed {
 		u, v = v, u

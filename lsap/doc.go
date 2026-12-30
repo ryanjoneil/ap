@@ -19,9 +19,10 @@
 //
 // There are two solvers. [New] builds a dense solver from a complete n×m cost
 // matrix, and [NewSparse] and [NewSparseRect] build a sparse solver from a
-// list of edges, where a missing edge is forbidden. Both support Fix, which forbids or requires an
-// edge, incremental re-solve and Copy, and both report dual prices and reduced
-// costs. Reset loads a new cost matrix into a solver, reusing its memory.
+// list of edges, where a missing edge is forbidden. Both support Fix, which
+// forbids or requires an edge, incremental re-solve and Copy, and both report
+// dual prices and reduced costs. Reset loads a new cost matrix into a solver,
+// reusing its memory.
 //
 // The dense solver is a port of the Fortran code APC for the dense AP given
 // in:
