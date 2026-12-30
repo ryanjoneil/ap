@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,25 @@ func TestFromEdges(t *testing.T) {
 	}
 	if g.Find(0, 2) != 1 || g.Find(1, 0) != -1 || g.Find(5, 0) != -1 || g.Find(0, -1) != -1 {
 		t.Error("Find")
+	}
+}
+
+func TestFromEdgesRect(t *testing.T) {
+	g, c, err := FromEdgesRect(2, 4, []ap.Edge[int64]{{U: 1, V: 3, Cost: 11}, {U: 0, V: 2, Cost: 12}, {U: 1, V: 0, Cost: 15}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.NU != 2 || g.NV != 4 || !slices.Equal(g.Start, []int{0, 1, 3}) || !slices.Equal(g.Adj, []int{2, 0, 3}) ||
+		!slices.Equal(c, []int64{12, 15, 11}) {
+		t.Errorf("got %+v %v", g, c)
+	}
+}
+
+func TestDuplicateError(t *testing.T) {
+	_, _, err := FromEdgesRect(3, 2, []ap.Edge[int]{{U: 2, V: 1}, {U: 0, V: 0}, {U: 2, V: 1}})
+	var d *DuplicateError
+	if !errors.As(err, &d) || d.U != 2 || d.V != 1 || err.Error() != "duplicate edge (2, 1)" {
+		t.Errorf("got %#v", err)
 	}
 }
 
@@ -63,6 +83,10 @@ func TestMessages(t *testing.T) {
 		"edge 1 (0, 2) out of range for nu = 2, nv = 2":          errOf(FromPairs(2, 2, []ap.Pair{{U: 0, V: 0}, {U: 0, V: 2}})),
 		"edge 0 (-1, 0) out of range for n = 2":                  errOf3(FromEdges(2, []ap.Edge[int]{{U: -1, V: 0}})),
 		"duplicate edge (0, 1)":                                  errOf(FromPairs(2, 2, []ap.Pair{{U: 0, V: 1}, {U: 0, V: 1}})),
+		"graph is empty: nu = 0; want nu ≥ 1":                    errOf3(FromEdgesRect[int](0, 3, nil)),
+		"graph is empty: nv = -1; want nv ≥ 1":                   errOf3(FromEdgesRect[int](3, -1, nil)),
+		"edge 0 (0, 3) out of range for nu = 2, nv = 3":          errOf3(FromEdgesRect(2, 3, []ap.Edge[int]{{U: 0, V: 3}})),
+		"duplicate edge (1, 2)":                                  errOf3(FromEdgesRect(2, 3, []ap.Edge[int]{{U: 1, V: 2}, {U: 1, V: 2}})),
 		"empty adjacency matrix":                                 errOf(FromAdjacency(nil)),
 		"empty adjacency matrix: row 0 has no columns":           errOf(FromAdjacency([][]bool{{}})),
 		"ragged adjacency matrix: row 1 has 2 columns; want 1":   errOf(FromAdjacency([][]bool{{true}, {true, false}})),

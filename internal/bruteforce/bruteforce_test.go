@@ -1,6 +1,7 @@
 package bruteforce
 
 import (
+	"math/rand/v2"
 	"slices"
 	"testing"
 )
@@ -68,6 +69,40 @@ func TestMinQAP(t *testing.T) {
 	} {
 		if got, ok := MinQAP(a, b, tt.c, tt.fixed); got != tt.want || ok != tt.ok {
 			t.Errorf("c %v fixed %v: got %d, %v; want %d, %v", tt.c, tt.fixed, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestMinSumK(t *testing.T) {
+	c := [][]int64{{4, 1, 3}, {2, 0, 5}}
+	for k, want := range map[int]int64{1: 0, 2: 3} { // 2: (0,1)+(1,0) = 1+2
+		if got, ok := MinSumK(c, nil, k); !ok || got != want {
+			t.Errorf("k = %d: got %d, %v; want %d", k, got, ok, want)
+		}
+	}
+	if got, ok := MinSumK([][]int64{{-1, -1}, {-1, -1}}, nil, 1); !ok || got != -1 {
+		t.Errorf("all -1: got %d, %v; want -1", got, ok)
+	}
+	// Both rows can use only column 0.
+	if _, ok := MinSumK(c, [][]bool{{true, false, false}, {true, false, false}}, 2); ok {
+		t.Error("k = 2: want infeasible")
+	}
+}
+
+func TestMinSumKSquare(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 7))
+	for range 200 {
+		n := 1 + r.IntN(5)
+		c := make([][]int64, n)
+		for i := range c {
+			c[i] = make([]int64, n)
+			for j := range c[i] {
+				c[i][j] = r.Int64N(41) - 20
+			}
+		}
+		want, wantOK := MinSum(c, nil)
+		if got, ok := MinSumK(c, nil, n); ok != wantOK || got != want {
+			t.Fatalf("n = %d: MinSumK = (%d, %v); MinSum = (%d, %v)", n, got, ok, want, wantOK)
 		}
 	}
 }

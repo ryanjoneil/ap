@@ -2,6 +2,7 @@ package lsap
 
 import (
 	"fmt"
+	"slices"
 	"sync/atomic"
 
 	"github.com/ryanjoneil/ap"
@@ -41,10 +42,56 @@ import (
 // A dual price outside b sets the sticky overflow flag, and assign returns
 // ap.ErrOverflow. assign sums the objective value with checked additions,
 // unless n·a0 fits in T, when no partial sum can overflow.
+//
+// Departure from the source: APC solves square problems only. Here the kernel
+// has n rows and cols ≥ n columns, and assigns every row, which solves the
+// rectangular LSAP of book §5.4.4 without the m − n dummy rows of zeros that
+// the book uses to make it square. The design is that of Volgenant's
+// rectangular LAPJV, RJV (book reference [677]), as Bijsterbosch and
+// Volgenant (reference [99] §2) describe it: no column reduction, which would
+// not give an equivalent problem, Augmenting_row_reduction from v = 0, and
+// then augmentation, keeping every free column at price 0 and the others at
+// most 0. Lawler's algorithm solves an n×cols problem unchanged under that
+// rule; see solve's comment. See also Crouse (2016), in doc.go. A square
+// problem is initialized and solved exactly as before. A rectangular one
+// starts from initializeRect, and after a fix that frees a column with a
+// price other than 0, re-solves from scratch (see restart).
+//
+// Departure from the source: the kernel can solve the k-cardinality LSAP
+// (book §5.4.2), which asks for exactly k < s = min(n, m) pairs of an n×m
+// problem, by Volgenant's transformation into a rectangular LSAP (reference
+// [679] §2). The kernel's rows are the smaller side, s of them, all assigned,
+// and s − k dummy columns are joined to every row. [679] gives the dummies
+// cost 0 after shifting every real cost to be positive; here they cost
+// δ = min(0, minC − 1), below every real cost, which is the same up to that
+// shift. At most s − k rows go to dummies, so at least k real pairs form, and
+// with more than k some dummy is free, and moving a real pair's row to it
+// changes the cost by δ − c < 0. So an optimal solution has exactly k real
+// pairs, which form an optimal k-cardinality solution; this is the proof of
+// [679] §2.
+//
+// [679] §2 also aggregates the dummies into one column with demand s − k,
+// which makes the problem a semi-assignment problem (book §5.4.3), and notes
+// that Kennington and Wang (book reference [432]) adapted Jonker and
+// Volgenant's algorithm to that problem. Here too the dummies are one pooled
+// column, the last, with capacity s − k and one price. [432] hasn't been
+// checked, so path's handling of the pool is not taken from it. Each cost row
+// stores δ in it. While the pool has spare capacity it
+// is a free column, so path stops on reaching it, and it keeps the free price
+// 0. Once full, it acts as an assigned column, and when path labels it, every
+// row in the pool joins the tree at once, since each has reduced cost 0 on
+// its pool edge. The start is Bijsterbosch and Volgenant's ([99] §3; see
+// poolStart).
 type dense[T ap.Integer] struct {
 	m    T   // Cost of a removed edge; every real cost is below m
 	maxT T   // Largest value of T, cached for path
-	n    int // n of assignment problem
+	n    int // Number of rows, each of which is assigned
+	cols int // Number of columns, the pool included; at least n if there is no pool
+
+	pool     int          // Column index of the pool, the last; −1 if none
+	poolFree int          // Spare capacity of the pool
+	delta    T            // Cost of every pool edge, δ = min(0, minC − 1)
+	undo     []ap.Edge[T] // Original cost of each removed edge, for original
 
 	a0       T    // max |a[i][j]| over the original costs
 	b        T    // Margin: every |u[i]| and |v[j]| is at most b
@@ -52,11 +99,12 @@ type dense[T ap.Integer] struct {
 	overflow bool // True once solving would overflow T; sticky
 	conflict bool // True once the fixes conflict; sticky
 	sumFits  bool // True if n·a0 fits in T, so that no cost sum overflows
+	cold     bool // True once a fix frees a column with v[j] ≠ 0; see restart
 
 	fixCol []int // fixCol[i] = column required for row i, -1 if none; nil if none at all
 	fixRow []int // fixRow[j] = row required for column j, -1 if none; nil if none at all
 
-	a     [][]T         // a[i][j] = cost of assigning row i to column j
+	a     [][]T         // a[i][j] = cost of assigning row i to column j; n×cols
 	owned []atomic.Bool // owned[i] = true if a[i] is not shared with another kernel
 	u     []T           // u[i] = dual price for row i
 	v     []T           // v[j] = dual price for column j
@@ -71,14 +119,26 @@ type dense[T ap.Integer] struct {
 	uc []bool // Scratch space for path; nil until it first runs
 }
 
-// reset makes a the kernel for the square, non-empty cost matrix costs, which it
-// copies, and initializes it. It reuses a's memory where it can, and never
-// writes to cost rows shared with another kernel. It returns an error, without
-// changing a, if a cost is the smallest value of T, or if M doesn't fit below
-// the largest value of T; see New. If initializing would overflow T, reset still
-// succeeds, and assign returns ap.ErrOverflow.
-func (a *dense[T]) reset(costs [][]T) error {
-	n := len(costs)
+// reset makes a the kernel for the non-empty, non-ragged cost matrix costs,
+// or its transpose if transpose is true, which it copies, and initializes it.
+// If capacity is 0, there is no pool, and the kernel's rows must be no more
+// than its columns. Otherwise the kernel has a pool column of that capacity,
+// for a k-cardinality problem with capacity = s − k (see dense), and the
+// caller must have checked that minC − 1 is above the smallest value of T. It
+// reuses a's memory where it can, and never writes to cost rows shared with
+// another kernel. It returns an error, without changing a, if a cost is the
+// smallest value of T, or if M doesn't fit below the largest value of T; see
+// New. If initializing would overflow T, reset still succeeds, and assign
+// returns ap.ErrOverflow.
+//
+// A square problem without a pool is initialized as before (see initialize),
+// and any other by initializeRect.
+func (a *dense[T]) reset(costs [][]T, transpose bool, capacity int) error {
+	n, cols := len(costs), len(costs[0])
+	if transpose {
+		n, cols = cols, n
+	}
+	pairs := min(n, cols) // At most this many real pairs; n without a pool
 
 	minC, maxC := costs[0][0], costs[0][0]
 	for _, row := range costs {
@@ -89,39 +149,74 @@ func (a *dense[T]) reset(costs [][]T) error {
 	}
 
 	maxT := intmath.MaxOf[T]()
-	m, ok := bigM(n, minC, maxC)
+	// With a pool, M needs no change: an assignment that uses M has at least
+	// k real pairs, so it costs at least M + (k−1)·minC + (s−k)·δ, more than
+	// the k·maxC + (s−k)·δ of any assignment without M, since M ≥
+	// k·(maxC − minC) + maxC + 1 for k ≤ pairs.
+	m, ok := bigM(pairs, minC, maxC)
 	if !ok || m == maxT || minC == intmath.MinOf[T]() {
+		if n != cols {
+			return fmt.Errorf(
+				"lsap: cost range [%d, %d] is too wide for %T with a %d×%d matrix",
+				minC, maxC, minC, len(costs), len(costs[0]),
+			)
+		}
 		return fmt.Errorf(
 			"lsap: cost range [%d, %d] is too wide for %T with n = %d",
 			minC, maxC, minC, n,
 		)
 	}
 
-	a.m, a.maxT, a.n = m, maxT, n
+	a.m, a.maxT, a.n, a.cols = m, maxT, n, cols
 	a.a0 = max(abs(minC), abs(maxC))
-	a.removed, a.overflow, a.conflict = false, false, false
+	a.pool, a.poolFree, a.delta, a.undo = -1, 0, 0, nil
+	if capacity > 0 {
+		a.pool, a.poolFree, a.delta = cols, capacity, min(0, minC-1)
+		a.cols++
+		a.a0 = max(a.a0, abs(a.delta)) // So that the margin covers δ.
+	}
+	a.removed, a.overflow, a.conflict, a.cold = false, false, false, false
 	a.b = a.margin() // Depends on a0, maxT, removed and m.
-	_, a.sumFits = intmath.MulInt(a.a0, n)
+	_, a.sumFits = intmath.MulInt(a.a0, pairs)
 	a.fixCol, a.fixRow = nil, nil
 	a.z = 0
 
 	a.resizeRows(n)
-	for i, row := range costs {
+	for i := range n {
+		var row []T
 		if a.owned[i].Load() {
-			a.a[i] = append(a.a[i][:0], row...)
+			row = a.a[i][:0]
 		} else {
-			a.a[i] = append([]T(nil), row...)
 			a.owned[i].Store(true)
 		}
+		if transpose {
+			row = resize(row, cols)
+			for j, crow := range costs {
+				row[j] = crow[i]
+			}
+		} else {
+			row = append(row, costs[i]...)
+		}
+		if a.pool >= 0 {
+			row = append(row, a.delta)
+		}
+		a.a[i] = row
 	}
 
-	a.u, a.v, a.pi = resize(a.u, n), resize(a.v, n), resize(a.pi, n)
-	a.f, a.fBar, a.p, a.c = resize(a.f, n), resize(a.fBar, n), resize(a.p, n), resize(a.c, n)
+	cols = a.cols
+	a.u, a.f, a.p = resize(a.u, n), resize(a.f, n), resize(a.p, n)
+	a.v, a.pi, a.fBar, a.c = resize(a.v, cols), resize(a.pi, cols), resize(a.fBar, cols), resize(a.c, cols)
 	for i := range n {
-		a.u[i], a.v[i], a.pi[i] = 0, 0, -1
-		a.f[i], a.fBar[i], a.p[i], a.c[i] = -1, -1, -1, -1
+		a.u[i], a.f[i], a.p[i] = 0, -1, -1
 	}
-	a.initialize()
+	for j := range cols {
+		a.v[j], a.pi[j], a.fBar[j], a.c[j] = 0, -1, -1, -1
+	}
+	if n == cols && a.pool < 0 {
+		a.initialize()
+	} else {
+		a.initializeRect()
+	}
 	return nil
 }
 
@@ -175,13 +270,25 @@ func abs[T ap.Integer](x T) T {
 // both right-hand sides lie in [0, 2b] and can't overflow. path also lowers
 // each unlabelled pi[j] by d, and pi[j] ≥ d, so pi[j] − d ≥ 0. increase
 // doesn't touch the dual prices. fix(i, j, false) doesn't either, but unless a
-// required edge already blocks (i, j), it can raise A, which lowers b. fix(i, j, true) sets u[i] = a[i][j] − v[j], which
-// can leave the margin. So assign recomputes b and rechecks every dual price
-// before solving.
+// required edge already blocks (i, j), it can raise A, which lowers b.
+// fix(i, j, true) sets u[i] = a[i][j] − v[j], which can leave the margin. So
+// assign recomputes b and rechecks every dual price before solving.
 //
 // a0 ≤ maxT, since no cost is the smallest value of T, and |m| ≤ maxT − 1,
 // since minC < m < maxT. So maxT − A − 1 doesn't overflow, and it is
 // negative only if A = maxT.
+//
+// None of this depends on the number of rows or columns, so the bounds hold
+// as they are for a rectangular problem, n rows by cols > n columns: every
+// bound above is on one cost and one or two dual prices. initializeRect
+// checks each price it sets against b, as initialize does; restart sets
+// u[i] = a[i][j] for each required edge, which has |a[i][j]| ≤ a0, and assign
+// rechecks it. The only bound that counts terms is the objective's,
+// which sums one cost per real pair: at most min(n, m) of them for an n×m
+// problem, whichever side is larger, and whether or not there is a pool. So
+// sumFits uses min(n, m). With a pool, a0 includes |δ|, and poolStart checks
+// each price it sets, v_p included, against b, so the bounds above hold for
+// the pool's edges too.
 func (a *dense[T]) margin() T {
 	bigA := a.a0
 	if a.removed {
@@ -200,7 +307,10 @@ func (a *dense[T]) inMargin(x T) bool {
 
 // bigM returns n·(maxC − minC) + maxC + 1, and false if that overflows T.
 // Any assignment that uses an edge of cost M costs more than any assignment
-// that doesn't, since M + (n−1)·minC > n·maxC.
+// that doesn't, since M + (n−1)·minC > n·maxC. Here n is the number of pairs
+// in an assignment, which for a rectangular problem is the smaller side, s:
+// an assignment of s pairs without M costs at most s·maxC, and one with M at
+// least M + (s−1)·minC.
 //
 // It adds maxC − minC ≥ 0 to maxC + 1 n times, so the partial sums rise to M,
 // and one overflows only if M does. Multiplying first would overflow for some
@@ -221,7 +331,7 @@ func bigM[T ap.Integer](n int, minC, maxC T) (T, bool) {
 // assign rechecks the dual prices against the current margin, solves, and
 // sums the cost of the assignment, with checked additions unless n·a0 fits in
 // T. A sticky overflow takes precedence over conflicting fixes.
-func (a *dense[T]) assign() (ap.Permutation, error) {
+func (a *dense[T]) assign() ([]int, error) {
 	if a.overflow {
 		return nil, ap.ErrOverflow
 	}
@@ -229,11 +339,21 @@ func (a *dense[T]) assign() (ap.Permutation, error) {
 		return nil, ap.ErrInfeasible
 	}
 	a.b = a.margin()
-	for i := 0; i < a.n; i++ {
-		if !a.inMargin(a.u[i]) || !a.inMargin(a.v[i]) {
+	if a.cold {
+		a.restart() // Its row reduction checks u against the new margin.
+	}
+	for _, x := range a.u {
+		if !a.inMargin(x) {
 			a.overflow = true
-			return nil, ap.ErrOverflow
 		}
+	}
+	for _, x := range a.v {
+		if !a.inMargin(x) {
+			a.overflow = true
+		}
+	}
+	if a.overflow {
+		return nil, ap.ErrOverflow
 	}
 	if a.solve(); a.overflow {
 		return nil, ap.ErrOverflow
@@ -244,12 +364,22 @@ func (a *dense[T]) assign() (ap.Permutation, error) {
 			return nil, ap.ErrInfeasible
 		}
 	}
+	// The pool fills whenever at most k edges are required: the argument in
+	// dense's comment applies to the rows and columns that no required edge
+	// covers. So spare capacity means that more than k are required.
+	if a.poolFree > 0 {
+		return nil, ap.ErrInfeasible
+	}
 
-	// No assigned edge is removed, so every |a[i][j]| summed here is at most
-	// a0, and every partial sum at most n·a0. If that fits, the sum needs no
-	// checks.
+	// No assigned edge is removed, and rows in the pool are left out, so
+	// every |a[i][j]| summed here is at most a0, and there are at most
+	// min(n, m) of them for an n×m problem. If that many times a0 fits (see
+	// sumFits), the sum needs no checks.
 	var z T
 	for i, j := range a.f {
+		if j == a.pool {
+			continue
+		}
 		if a.sumFits {
 			z += a.a[i][j]
 			continue
@@ -262,25 +392,38 @@ func (a *dense[T]) assign() (ap.Permutation, error) {
 	}
 	a.z = z
 
-	p := make(ap.Permutation, a.n)
-	copy(p, a.f)
-	return p, nil
+	return matchOf(a.f, a.pool), nil
 }
 
 func (a *dense[T]) cost() T {
 	return a.z
 }
 
-func (a *dense[T]) dualPrices() ap.DualPrices[T] {
-	u := make([]T, a.n)
-	v := make([]T, a.n)
-	copy(u, a.u)
-	copy(v, a.v)
-	return ap.DualPrices[T]{U: u, V: v}
+// dualPrices returns the kernel's prices, or with a pool of price v_p, the
+// prices of the k-cardinality dual: u[i] + v_p − δ for each row, v[j] for
+// each real column, and w = δ − v_p. Then each original constraint reads
+// (u[i] + v_p − δ) + v[j] + (δ − v_p) = u[i] + v[j] ≤ a[i][j], the kernel's
+// own. A row in the pool has u[i] + v_p = δ, so its price is 0, and any other
+// has u[i] + v_p ≤ δ, so its price is at most 0. The pool is full, so the
+// kernel's dual objective is Σu + Σv + (s − k)·v_p, which is the kernel's
+// cost, and the reported one is Σ(u + v_p − δ) + Σv + k·(δ − v_p), which is
+// that minus (s − k)·δ, the cost of the real pairs. None of these overflows:
+// u[i], v_p and v[j] lie in the margin, and |δ| ≤ a0.
+func (a *dense[T]) dualPrices() (u, v []T, w T) {
+	return kDuals(a.u, a.v, a.pool, a.delta)
 }
 
+// realCols returns the number of columns, without the pool.
+func (a *dense[T]) realCols() int {
+	return realCols(a.cols, a.pool)
+}
+
+// inRange reports whether (i, j) is an edge of the caller's problem, which
+// excludes the pool.
 func (a *dense[T]) inRange(i, j int) bool {
-	return i >= 0 && i < a.n && j >= 0 && j < a.n
+	// The pool, if any, is the last column, so this is j < realCols(), without
+	// realCols' branch, which costs ReducedCost's hot callers.
+	return i >= 0 && i < a.n && j >= 0 && j < a.cols && j != a.pool
 }
 
 // blocked reports whether edge (i, j) is unavailable because row i or column
@@ -343,15 +486,26 @@ func (a *dense[T]) require(i, j int) {
 	}
 	if a.fixCol == nil {
 		a.fixCol = make([]int, a.n)
-		a.fixRow = make([]int, a.n)
+		a.fixRow = make([]int, a.cols)
 		for k := range a.fixCol {
 			a.fixCol[k] = -1
+		}
+		for k := range a.fixRow {
 			a.fixRow[k] = -1
 		}
 	}
 
-	if k := a.f[i]; k >= 0 && k != j {
+	switch k := a.f[i]; {
+	case a.pool >= 0 && k == a.pool:
+		// Row i leaves the pool, which then has spare capacity, so it is a
+		// free column, and needs the free price 0.
+		a.poolFree++
+		if a.v[k] != 0 {
+			a.cold = true
+		}
+	case k >= 0 && k != j:
 		a.fBar[k] = -1
+		a.freed(k)
 	}
 	if r := a.fBar[j]; r >= 0 && r != i {
 		a.f[r] = -1
@@ -378,9 +532,70 @@ func (a *dense[T]) remove(i, j int) {
 	if a.f[i] == j {
 		a.f[i] = -1
 		a.fBar[j] = -1
+		a.freed(j)
 	}
+	a.undo = append(a.undo, ap.Edge[T]{U: i, V: j, Cost: a.a[i][j]})
 	a.a[i][j] = a.m
 	a.removed = true
+}
+
+// restart clears the dual prices and the assignment, keeping the required
+// edges, and starts again from row reduction. Each required edge (i, j) is
+// reassigned with u[i] = a[i][j], its reduced cost 0 at v[j] = 0. assign calls
+// it after a fix frees a column with a price other than 0, which only happens
+// in a rectangular problem (see freed).
+//
+// This is the design's simple rule for such fixes: re-solve from scratch.
+// Afterwards v = 0, so every free column has price 0, as path needs; every
+// other row has its smallest available cost as u[i], so the prices are
+// feasible; and every required edge has reduced cost 0. Unlike initializeRect,
+// it skips Augmenting_row_reduction, which knows nothing of required edges.
+// With a pool, it empties the pool and starts from poolStart instead, which
+// sets v_p ≤ 0 and the rows' prices so that they stay feasible (see there).
+func (a *dense[T]) restart() {
+	a.clear()
+	for i, j := range a.fixCol {
+		if j >= 0 {
+			a.f[i], a.fBar[j], a.u[i] = j, i, a.a[i][j]
+		}
+	}
+	if a.pool >= 0 {
+		a.poolStart()
+	} else {
+		a.rowReduction()
+	}
+	a.cold = false
+}
+
+// freed is called when a fix unassigns real column j. In a rectangular
+// problem, or one with a pool, path needs every unassigned column to have the
+// same price, 0, which it never changes (see solve). If v[j] ≠ 0, freed sets
+// cold, so that assign calls restart. A square problem without a pool
+// reassigns column j, so it needs no rule.
+func (a *dense[T]) freed(j int) {
+	if (a.n < a.cols || a.pool >= 0) && a.v[j] != 0 {
+		a.cold = true
+	}
+}
+
+// original returns the cost rows without the pool, with each removed edge's
+// cost restored from undo. It shares every row it doesn't restore.
+func (a *dense[T]) original() problem[T] {
+	cols := a.realCols()
+	rows := make([][]T, a.n)
+	for i, row := range a.a {
+		rows[i] = row[:cols:cols]
+	}
+	if len(a.undo) > 0 {
+		cloned := make([]bool, a.n)
+		for _, e := range a.undo {
+			if !cloned[e.U] {
+				rows[e.U], cloned[e.U] = slices.Clone(rows[e.U]), true
+			}
+			rows[e.U][e.V] = e.Cost
+		}
+	}
+	return problem[T]{rows: a.n, cols: cols, dense: rows}
 }
 
 // copy shares the cost rows between a and the copy, and marks them as not
@@ -403,6 +618,12 @@ func (a *dense[T]) copy() kernel[T] {
 		m:    a.m,
 		maxT: a.maxT,
 		n:    a.n,
+		cols: a.cols,
+
+		pool:     a.pool,
+		poolFree: a.poolFree,
+		delta:    a.delta,
+		undo:     a.undo[:len(a.undo):len(a.undo)], // Either kernel's next append copies it.
 
 		a0:       a.a0,
 		b:        a.b,
@@ -410,6 +631,7 @@ func (a *dense[T]) copy() kernel[T] {
 		overflow: a.overflow,
 		conflict: a.conflict,
 		sumFits:  a.sumFits,
+		cold:     a.cold,
 
 		fixCol: fixCol,
 		fixRow: fixRow,

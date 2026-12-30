@@ -98,3 +98,37 @@ func TestBookDegree(t *testing.T) {
 		t.Fatal(BookDegree(1000), BookDegree(1024))
 	}
 }
+
+func TestDenseRect(t *testing.T) {
+	a := DenseRect(3, 7, Uniform(rng(5), 100))
+	if len(a) != 3 || len(a[0]) != 7 {
+		t.Fatalf("got %d x %d; want 3 x 7", len(a), len(a[0]))
+	}
+	if sq := Dense(4, Uniform(rng(5), 100)); !reflect.DeepEqual(sq, DenseRect(4, 4, Uniform(rng(5), 100))) {
+		t.Error("Dense(n) differs from DenseRect(n, n)")
+	}
+}
+
+func TestSparseRect(t *testing.T) {
+	const n, m, degree = 4, 9, 3
+	edges := SparseRect(rng(6), n, m, degree, Uniform(rng(6), 50))
+	if len(edges) != n*degree {
+		t.Fatalf("got %d edges; want %d", len(edges), n*degree)
+	}
+	ok := make([][]bool, n)
+	for i := range ok {
+		ok[i] = make([]bool, m)
+	}
+	for _, e := range edges {
+		if e.U < 0 || e.U >= n || e.V < 0 || e.V >= m || e.Cost < 0 || e.Cost > 50 {
+			t.Fatalf("edge out of range: %+v", e)
+		}
+		if ok[e.U][e.V] {
+			t.Fatalf("duplicate edge %+v", e)
+		}
+		ok[e.U][e.V] = true
+	}
+	if got := bruteforce.MaxMatching(ok); got != n {
+		t.Errorf("max matching = %d; want %d", got, n)
+	}
+}

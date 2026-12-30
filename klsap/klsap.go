@@ -28,8 +28,8 @@ type KLSAP[T ap.Integer] struct {
 
 // New returns a ranking of the k best assignments for the square cost matrix
 // costs, where costs[u][v] is the cost of assigning u ∈ U to v ∈ V. It
-// validates costs as [lsap.New] does, and returns an error if k < 1. New
-// doesn't solve; the first call to Next does.
+// returns an error if costs is not square, if [lsap.New] rejects it, or if
+// k < 1. New doesn't solve; the first call to Next does.
 //
 // Every child subproblem forbids an edge, and forbidding an edge in a dense
 // lsap raises its big-M, so a ranking has a narrower usable cost range than
@@ -40,6 +40,16 @@ type KLSAP[T ap.Integer] struct {
 func New[T ap.Integer](costs [][]T, k int) (*KLSAP[T], error) {
 	if k < 1 {
 		return nil, errors.New("klsap: k must be at least 1")
+	}
+	// lsap.New accepts rectangular matrices, but a ranking is of square
+	// assignments only. An empty matrix is left for lsap.New to report.
+	for u, row := range costs {
+		if len(row) != len(costs) && len(costs[0]) > 0 {
+			return nil, fmt.Errorf(
+				"klsap: cost matrix not square: row %d has %d costs; want %d",
+				u, len(row), len(costs),
+			)
+		}
 	}
 	a, err := lsap.New(costs)
 	if err != nil {

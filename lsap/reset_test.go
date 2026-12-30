@@ -142,7 +142,7 @@ func TestResetInvalid(t *testing.T) {
 	b := a.Copy()
 	for _, bad := range [][][]int64{
 		{},
-		{{1, 2}},
+		{{}},
 		{{1, 2}, {3}},
 		{{math.MinInt64}},
 		{{0, math.MaxInt64}, {0, 0}},

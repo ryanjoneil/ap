@@ -25,6 +25,10 @@ The large benchmarks are:
 - `klsap`'s `BenchmarkLargeDense`: ranking the k = 100 best assignments of a
   uniform instance with n = 1,000.
 
+`lsap`'s `BenchmarkRectDense` compares rectangular problems solved natively with
+the same problems padded to square. Its padded cases with 10,000 rows or columns
+solve a 10,000 × 10,000 problem, so they too run only if `AP_BENCH_LARGE` is set.
+
 Instances come from `internal/instances` with seed 1 and K = 10⁶, generated
 outside the timed loop. `lsap` benchmarks time `New` or `NewSparse` plus
 `Assign`, which includes the solver's copy of its input. `klsap`'s dense

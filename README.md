@@ -53,7 +53,9 @@ much faster for large dense problems.
 
 ### `lsap`
 
-`lsap` reads a square cost matrix and writes an optimal permutation and cost.
+`lsap` reads a cost matrix, square or rectangular, and writes an optimal
+permutation (or, if the answer isn't a full square assignment, a matching) and
+cost. `-k` asks for exactly that many pairs.
 
 ```bash
 cat <<EOF | lsap | jq
@@ -119,13 +121,18 @@ lsap -h
 ```
 
 ```text
-lsap solves linear sum assignment problems, given a square cost matrix.
+lsap solves linear sum assignment problems, given a cost matrix
+that need not be square.
 
 Input is a dense cost matrix, a JSON array of arrays, or a sparse problem,
-a JSON object {"n": N, "edges": [[u, v, cost], ...]}. Costs must be integers
-unless -scale s is given, which multiplies each cost by s and rounds it to an
-integer. Reported costs, dual prices and reduced costs are divided by s.
-The output has a "status" of "optimal" or "infeasible".
+a JSON object {"n": N, "edges": [[u, v, cost], ...]} or, if the sides differ
+in size, {"nu": NU, "nv": NV, "edges": [[u, v, cost], ...]}. Costs must be
+integers unless -scale s is given, which multiplies each cost by s and rounds
+it to an integer. Reported costs, dual prices and reduced costs are divided
+by s.
+The output has a "status" of "optimal" or "infeasible". A full square
+assignment is a "permutation". Any other answer is a "matching", the column
+of each row or -1, and -cycles and -matrix are ignored.
 
 Usage:
 
@@ -146,6 +153,8 @@ Flags:
     	output cyclic assignment form
   -dual
     	output dual prices
+  -k int
+    	assign exactly this many pairs (0 = as many as possible)
   -matrix
     	output matrix assignment form
   -rc
@@ -491,9 +500,54 @@ fmt.Println(p, a.Cost()) // [1 2 0] 49
 `Assign` returns `ap.ErrOverflow` if solving would overflow the cost type. Use
 a wider type, such as `int64`, or smaller costs.
 
+`New` also accepts a rectangular n×m matrix, and `NewSparseRect(nU, nV,
+edges)` a rectangular sparse problem, in which an element of the larger side
+may have no edges. The solver then assigns every row or every column,
+whichever is fewer, and `Match` returns the column of each row, or −1 if the
+row is unassigned. `Assign` is for square problems only, and
+returns `ap.ErrInfeasible` for any other. Rectangular problems are solved as
+Volgenant's rectangular LAPJV does, as Bijsterbosch and Volgenant (2010)
+describe it: no dummy rows, and every unassigned column kept at price 0.
+
+```go
+a, err := lsap.New([][]int64{{3}, {1}, {2}})
+if err != nil {
+    log.Fatal(err)
+}
+
+m, err := a.Match()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(m, a.Cost()) // [-1 0 -1] 1
+```
+
+`SetCardinality(k)` asks either kind of solver for exactly k pairs, for any k
+up to min(n, m), at least cost. Like `Reset`, it drops fixes. `DualPrices` then
+sets `W`, the price of the constraint that there be k pairs, so that each edge
+has reduced cost c − U − V − W. The solver uses Volgenant's (2004)
+transformation, with min(n, m) − k dummy columns pooled into one, and
+Bijsterbosch and Volgenant's (2010) start.
+
+```go
+a, err := lsap.New([][]int64{{4, 1, 3}, {2, 0, 5}, {3, 2, 2}})
+if err != nil {
+    log.Fatal(err)
+}
+if err := a.SetCardinality(2); err != nil {
+    log.Fatal(err)
+}
+
+m, err := a.Match()
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(m, a.Cost()) // [-1 1 2] 2
+```
+
 Both variants report dual prices and reduced costs, and both are incremental:
 `Fix(u, v, false)` forbids an edge and `Fix(u, v, true)` requires it, and the
-next `Assign` re-solves from the previous solution rather than starting over.
+next solve (`Assign` or `Match`) re-solves from the previous solution rather than starting over.
 Fixes that conflict, such as requiring a forbidden edge, make `Assign` return
 `ap.ErrInfeasible`. `ReducedCost` returns `(T, bool)`, where the bool is false
 for an edge that is missing, forbidden, or blocked by a required edge. `Copy`
@@ -683,7 +737,7 @@ fmt.Println(p, q.Cost())
 ## Python
 
 The [`apsolve`](python/README.md) package in `python/` runs these solvers from
-Python.
+Python. Its `lsap` takes rectangular costs and `k=`, as the CLI does.
 
 ## Benchmarks
 
@@ -707,6 +761,10 @@ Burkard–Karisch–Rendl, Goldberg–Kennedy, Machol–Wien and Nugent–Vollma
 papers are the sources of instances used by the benchmarks.
 
 ```text
+J. Bijsterbosch and A.T. Volgenant.
+"Solving the rectangular assignment problem and applications."
+Annals of Operations Research 181 (2010): 443-462.
+
 Rainer Burkard, Mauro Dell'Amico, and Silvano Martello.
 "Assignment Problems - Revised Reprint."
 Society for Industrial and Applied Mathematics (2012).
@@ -720,6 +778,11 @@ Giorgio Carpaneto, Silvano Martello, and Paolo Toth.
 In B. Simeone, P. Toth, G. Gallo, F. Maffioli, and S. Pallottino,
 editors, "Fortran Codes for Network Optimization."
 Annals of Operations Research 13 (1988): 193-223. Baltzer, Basel.
+
+David F. Crouse.
+"On implementing 2D rectangular assignment algorithms."
+IEEE Transactions on Aerospace and Electronic Systems 52(4) (2016): 1679-1696.
+doi:10.1109/TAES.2016.140952.
 
 A.M. Frieze, J. Yadegar, S. El-Horbaty, and D. Parkinson.
 "Algorithms for assignment problems on an array processor."
@@ -744,6 +807,10 @@ Roy Jonker and Anton Volgenant.
 "A shortest augmenting path algorithm for dense and sparse linear
 assignment problems."
 Computing 38 (1987): 325-340.
+
+J.L. Kennington and Z. Wang.
+"A shortest augmenting path algorithm for the semi-assignment problem."
+Operations Research 40 (1992): 178-187.
 
 T.C. Koopmans and M.J. Beckmann.
 "Assignment problems and the location of economic activities."
@@ -794,6 +861,14 @@ Erratum: Computers & Operations Research 37 (2010): 426-427.
 E.D. Taillard.
 "Robust taboo search for the quadratic assignment problem."
 Parallel Computing 17 (1991): 443-455.
+
+A.T. Volgenant.
+"Linear and semi-assignment problems: A core oriented approach."
+Computers & Operations Research 23 (1996): 917-932.
+
+A.T. Volgenant.
+"Solving the k-cardinality assignment problem by transformation."
+European Journal of Operational Research 157 (2004): 322-331.
 ```
 
 [ap]:   https://en.wikipedia.org/wiki/Assignment_problem

@@ -1,5 +1,46 @@
 # ap: Change Log
 
+## v0.10.0
+
+Added:
+
+* #92: `ap.DualPrices` has a field `W`, the price of the cardinality
+  constraint. The test oracle and instance generators cover rectangular
+  problems (`bruteforce.MinSumK`, `instances.DenseRect`, `instances.SparseRect`).
+* #94: The dense `lsap` solver accepts rectangular n×m cost matrices, and
+  `Match` returns the column assigned to each row, or −1. `Assign` returns
+  `ap.ErrInfeasible` for a problem that isn't square. Solving 1,000×10,000
+  natively is about 40 times faster than padding it to square. `klsap` and
+  `lbap` still reject non-square matrices.
+* #96: The sparse `lsap` solver solves rectangular problems, built with
+  `lsap.NewSparseRect(nU, nV, edges)`. An element of the larger side may have
+  no edges. Solving 1,000×2,000 natively is about 260 times faster than
+  padding it to square.
+* #98: `LSAP.SetCardinality(k)` asks either `lsap` solver, dense or sparse,
+  for exactly k pairs, for any k up to min(n, m), at least cost. `DualPrices`
+  then sets `W`, the price of the cardinality constraint. `SetCardinality`
+  drops fixes, like `Reset`. It uses Volgenant's transformation with
+  Bijsterbosch and Volgenant's start. On dense 1,000×1,000 and 1,000×2,000
+  problems it is 8 to 22 times faster than padding to square for k up to
+  s/2, and 1.2 to 1.4 times at k = s − 1 on 1,000×2,000, but up to 1.8 times
+  slower at k = s − 1 on 1,000×1,000. Sparse 1,000×2,000 is 90 to 1,000 times
+  faster than padding.
+* #100: The `lsap` command accepts rectangular cost matrices and sparse
+  `{"nu", "nv", "edges"}` input, and has a flag `-k` for the number of pairs.
+  Answers that aren't a full square assignment have a `"matching"` in place
+  of a `"permutation"`, and `-dual` adds `"w"` when it isn't 0. In `apsolve`,
+  `lsap` accepts rectangular costs and `k=`; its result has `matching` and
+  `w`, and `permutation` is None unless the problem is square and fully
+  matched. `Assignment.permutation` is now typed `NDArray | None` for every
+  `Assignment`, so strict-mypy callers of `lbap` and `klsap` need to narrow
+  it, though it is never None there.
+
+Fixed:
+
+* #102: `qap` was about 3% slower than in v0.9.0, because `LSAP.ReducedCost`
+  and `LSAP.Assign` no longer inlined, and two checks for the k-cardinality
+  pool sat on the square path. It is now within about 1% of v0.9.0.
+
 ## v0.9.0
 
 Changed:

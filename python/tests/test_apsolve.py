@@ -210,7 +210,6 @@ def test_large_integers_are_exact():
         ([], "2-D"),
         ([1, 2], "2-D"),
         (np.zeros((0, 0)), "empty"),
-        ([[1, 2]], "square"),
         ([[1.5]], "scale"),
         ([[float("nan")]], "finite"),
         ([[float("inf")]], "finite"),
@@ -220,7 +219,6 @@ def test_large_integers_are_exact():
         ([["a"]], "numeric"),
         ([[1 + 2j]], "numeric"),
         ([[-(2**63)]], "lsap|klsap|lbap"),
-        (ap.Edges((2, 3), [0], [0], [1]), "square"),
         (ap.Edges((2, 2), [0], [0]), "costs"),
         (ap.Edges((2, 2), [0], [2], [1]), "range"),
         (ap.Edges((2, 2), [0, 0], [1, 1], [1, 2]), "duplicate"),
@@ -230,6 +228,79 @@ def test_invalid_costs(costs, match):
     for solve in (ap.lsap, lambda c: ap.klsap(c, 2)):
         with pytest.raises(ap.InvalidProblemError, match=match):
             solve(costs)
+
+
+@pytest.mark.parametrize(
+    "costs", [[[1, 2]], ap.Edges((2, 3), [0], [0], [1]), sp.coo_matrix([[1, 2]])]
+)
+def test_square_only_solvers_reject_rectangles(costs):
+    with pytest.raises(ap.InvalidProblemError, match="square"):
+        ap.lbap(costs)
+    with pytest.raises(ap.InvalidProblemError, match="square"):
+        ap.klsap(costs, 2)
+
+
+def test_lsap_rectangular():
+    r = ap.lsap([[3, 1, 2]], reduced_costs=True)
+    assert r.cost == 1 and r.permutation is None
+    assert r.matching.tolist() == [1] and r.w == 0
+    assert r.reduced_costs.tolist() == [[2, 0, 1]]
+
+
+def test_lsap_k():
+    c = np.array([[4, 1, 3], [2, 0, 5]])
+    r = ap.lsap(c, k=1, reduced_costs=True)
+    assert r.cost == 0 and r.matching.tolist() == [-1, 1]
+    assert r.permutation is None
+    assert (r.reduced_costs == c - r.u[:, None] - r.v - r.w).all()
+    assert (r.reduced_costs >= 0).all() and r.reduced_costs[1, 1] == 0
+
+
+def test_lsap_square_sets_permutation_and_matching():
+    r = ap.lsap([[1, 2], [2, 1]])
+    assert r.permutation.tolist() == r.matching.tolist() == [0, 1]
+    assert r.w == 0
+    assert ap.lsap([[1, 2], [2, 1]], duals=False).w is None
+
+
+def test_lsap_square_with_k_below_n():
+    r = ap.lsap([[1, 2], [2, 1]], k=1)
+    assert r.cost == 1 and r.permutation is None
+    assert sorted(r.matching.tolist()) == [-1, 0] or sorted(r.matching.tolist()) == [
+        -1,
+        1,
+    ]
+
+
+def test_lsap_rectangular_sparse():
+    c = np.array([[4, 1, 3], [2, 0, 5]])
+    dense = ap.lsap(c, reduced_costs=True)
+    rows, cols = [0, 0, 0, 1, 1, 1], [0, 1, 2, 0, 1, 2]
+    edges = ap.Edges((2, 3), rows, cols, c.ravel())
+    stored = sp.coo_matrix((c.ravel(), (rows, cols)), shape=(2, 3))  # keeps the 0
+    for problem in (edges, stored):
+        r = ap.lsap(problem, reduced_costs=True)
+        assert r.cost == dense.cost == 3
+        assert r.matching.shape == (2,)
+        assert (r.reduced_costs >= 0).all() and len(r.reduced_costs) == 6
+
+
+def test_lsap_rectangular_scale_and_w():
+    r = ap.lsap([[4.5, 1.5, 3.5], [2.5, 0.5, 5.5]], k=1, scale=10)
+    assert r.cost == 0.5 and r.matching.tolist() == [-1, 1]
+    assert r.w is not None and r.w >= 0
+
+
+def test_lsap_k_errors():
+    c = [[4, 1, 3], [2, 0, 5]]
+    for k in (0, -1, 3):
+        with pytest.raises(ap.InvalidProblemError):
+            ap.lsap(c, k=k)
+
+
+def test_lsap_rectangular_infeasible():
+    with pytest.raises(ap.InfeasibleError):
+        ap.lsap(ap.Edges((2, 3), [0, 1], [0, 0], [1, 1]))
 
 
 def test_invalid_arguments():
